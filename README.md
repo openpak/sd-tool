@@ -7,7 +7,8 @@ Standalone cross-platform PC utility for analyzing, preparing, and recovering co
 | | |
 | --- | --- |
 | Consoles | Nintendo Switch and Wii U (full parity), plus 3DS, Wii, and DS manifest profiles |
-| Platforms | Windows (`x86_64`), macOS (`aarch64` / `x86_64`), Linux (`x86_64` / `aarch64`) |
+| Platforms | Windows (`x86_64` / `arm64`), macOS (`arm64` / `x86_64`), Linux (`x86_64` / `arm64`) |
+| Downloads | [GitHub Releases](https://github.com/openpak/sd-tool/releases) (`vX.Y.Z` tags, with `SHA256SUMS.txt`) |
 | Binaries | `openpak-sd-gui` (native desktop app) and `openpak-sd` (headless CLI) |
 | Licence | AGPL-3.0-only, see [LICENSE](LICENSE) |
 

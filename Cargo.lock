@@ -3348,7 +3348,7 @@ dependencies = [
 
 [[package]]
 name = "sd-cli"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "clap",
  "sd-core",
@@ -3357,7 +3357,7 @@ dependencies = [
 
 [[package]]
 name = "sd-core"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "chrono",
  "ed25519-dalek",
@@ -3375,7 +3375,7 @@ dependencies = [
 
 [[package]]
 name = "sd-gui"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "iced",
  "rfd",
