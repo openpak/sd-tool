@@ -1,0 +1,179 @@
+{
+  "schema_version": 1,
+  "manifest_id": "openpak-sd-2026-12-23",
+  "generated_at": "2026-12-23T00:00:00Z",
+  "expires_at": "2027-06-23T00:00:00Z",
+  "consoles": {
+    "switch": {
+      "display_name": "Nintendo Switch",
+      "required_filesystems": ["fat32"],
+      "supported_firmware": ["23.0.0", "23.0.1", "23.5.0", "23.6.0"],
+      "switch_rules": {
+        "package_size": 8388608,
+        "stock_package_label": "Official Atmosphère 1.12.3 (5a18bc2f0)",
+        "stock_package_sha256": "a5b37d0a0d9f7be9dd116fb353d774ed96eccff8a6bc72d65ca3d9c9e970b1f8",
+        "older_stock_packages": [
+          {
+            "label": "Atmosphère 1.12.2",
+            "sha256": "04fe3d5f457ec25f93921a2337c94ad7918e90ca141312be6272009c22005dae"
+          }
+        ],
+        "openpak_package_sha256": "b6b37e475c0ea50c85322aa2dfbeb59df7b7b7634fe3424fad3fa87197565016",
+        "outdated_openpak_packages": [
+          "be2e9e11cf0ef736e5acbf9e09bf60997421710dceff085022d9968d2a2f42de",
+          "600419f1eb8dbe585a585fa7e659cf6f79dcd9907c7475f5269f9993155bd12e",
+          "206daf3ce38328c616163f9ffe7f3c351bcba65232432a1b84eb5265a1bcde9e",
+          "0bb6cd3c227d954943175fc3c00187a1adb3bdda284941d6ef395a3409b27050",
+          "5567550fc47a48547f169615fbebc9a6cb702af45bab549b31e1bf678447c467",
+          "4e2ac49bb8547c8d17af1ebcc092d60a3c4932a7c31ee2e2bd06113e619530e2",
+          "12f5eb5225d42ba1f08b285c4b07956c66d32e57b871874b6e5b222c2934b41a",
+          "eff03265fe175feb424c0d7e42726b13f5ef8eb93824e91ce1556f69175815ca",
+          "175f94de55aa4cf1f704cd110c4339617df0a339537033502b9bce9cde2e031f",
+          "9e39d8a9704a1c5e1e67ec16514bf6ce1f0929e020c1cca59bc11b398fb124ad",
+          "c1fe81136e3def1f989a688296362260dd05f1408bc4a35b6cb4e75f17d46265",
+          "f958555e23551afdfec0412fa364d990282e6c0a9fe421ebfa2a4cebaccb4e8f",
+          "e008784e6960390fdee3ad27e34cc1ce91305fa161c0bf3cce5250f3d9673ae8"
+        ],
+        "managed_hoc_loader_sha256": "01dbf9780f78ee99ed7f1f5cd31bc2e6b169033f645f9f4010d09a94c4d4a0da"
+      },
+      "artifacts": [
+        {
+          "id": "openpak-switch-boot",
+          "label": "OpenPak Switch Patcher Boot Package (v0.5.2)",
+          "kind": "zip",
+          "required": true,
+          "upstream": false,
+          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.5.2/OpenPak-Switch-Patcher-Boot-v0.5.2.zip",
+          "sha256": "c75e16b121e14983ccdab6bc36411d589b38264ff147f7bf0ae707086f605f99",
+          "size": 1888935,
+          "target": "/",
+          "allowed_prefixes": ["atmosphere/", "bootloader/", "switch/openpak/"]
+        },
+        {
+          "id": "openpak-switch-nsp",
+          "label": "OpenPak Switch Patcher HOME App (v0.5.2)",
+          "kind": "file",
+          "required": true,
+          "upstream": false,
+          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.5.2/OpenPak-Switch-Patcher-v0.5.2.nsp",
+          "sha256": "db2b1832384300b9141eb6671b217ff1f2a62dd11c02e4f1f7eed776397e4483",
+          "size": 4714712,
+          "target": "/switch/openpak/OpenPak-Switch-Patcher-v0.5.2.nsp",
+          "allowed_prefixes": ["switch/openpak/"]
+        },
+        {
+          "id": "upstream-atmosphere",
+          "label": "Official Atmosphère 1.12.3 (5a18bc2f0)",
+          "kind": "zip",
+          "required": false,
+          "upstream": true,
+          "url": "https://github.com/Atmosphere-NX/Atmosphere/releases/download/1.12.3/atmosphere-1.12.3-master-5a18bc2f0%2Bhbl-2.4.5%2Bhbmenu-3.6.1.zip",
+          "sha256": "1620efbe44ac8a5544457fbfdf77f4aedb15fc24f11b8893ad0c16dc5ad52146",
+          "size": 4773348,
+          "target": "/",
+          "allowed_prefixes": ["atmosphere/", "hbmenu.nro", "switch/"]
+        },
+        {
+          "id": "upstream-hekate",
+          "label": "Official Hekate 6.5.6 & Nyx 1.9.5",
+          "kind": "zip",
+          "required": false,
+          "upstream": true,
+          "url": "https://github.com/CTCaer/hekate/releases/download/v6.5.6/hekate_ctcaer_6.5.6_Nyx_1.9.5.zip",
+          "sha256": "879d539350d830c6afb4d8f6baf5a7c604dc63c162899074e38441a663a47cf7",
+          "size": 896231,
+          "target": "/",
+          "allowed_prefixes": ["bootloader/", "hekate_ctcaer_6.5.6.bin"]
+        }
+      ]
+    },
+    "wiiu": {
+      "display_name": "Wii U",
+      "required_filesystems": ["fat32"],
+      "supported_firmware": ["5.5.5", "5.5.6"],
+      "artifacts": [
+        {
+          "id": "openpak-wiiu-patcher",
+          "label": "OpenPak Wii U Patcher (v0.6.5)",
+          "kind": "file",
+          "required": true,
+          "upstream": false,
+          "url": "https://github.com/openpak/wiiu-patcher/releases/download/v0.6.5/OpenPak-Wii-U-Patcher.wuhb",
+          "sha256": "acd7b97f526639941d639b515de81c5862025c94368c46cf7b02c4b33513b35f",
+          "size": 2842720,
+          "target": "/wiiu/apps/OpenPak-Wii-U-Patcher.wuhb",
+          "allowed_prefixes": ["wiiu/apps/"]
+        }
+      ]
+    },
+    "3ds": {
+      "display_name": "Nintendo 3DS",
+      "required_filesystems": ["fat32"],
+      "supported_firmware": ["11.17"],
+      "artifacts": [
+        {
+          "id": "openpak-3ds-cia",
+          "label": "OpenPak 3DS Patcher CIA (v2.2.3)",
+          "kind": "file",
+          "required": true,
+          "upstream": false,
+          "url": "https://github.com/openpak/3ds-patcher/releases/download/v2.2.3/nimbus.cia",
+          "sha256": "816c63efd97689bb633b6aed3466c6ac8d857267b7ca0224a56dcff653bc07e8",
+          "size": 1426368,
+          "target": "/cias/OpenPak-3DS-Patcher.cia",
+          "allowed_prefixes": ["cias/"]
+        },
+        {
+          "id": "openpak-3ds-3dsx",
+          "label": "OpenPak 3DS Patcher Homebrew Launcher (v2.2.3)",
+          "kind": "file",
+          "required": false,
+          "upstream": false,
+          "url": "https://github.com/openpak/3ds-patcher/releases/download/v2.2.3/nimbus.3dsx",
+          "sha256": "d895a844136a019a7b3727139c748a78b2c3d3bcf7d4ddd85efe40c620a1375f",
+          "size": 1554052,
+          "target": "/3ds/OpenPak-3DS-Patcher.3dsx",
+          "allowed_prefixes": ["3ds/"]
+        }
+      ]
+    },
+    "wii": {
+      "display_name": "Wii",
+      "required_filesystems": ["fat32"],
+      "supported_firmware": ["4.3"],
+      "artifacts": [
+        {
+          "id": "openpak-wii-patcher",
+          "label": "OpenPak Wii Patcher (v0.2.1)",
+          "kind": "zip",
+          "required": true,
+          "upstream": false,
+          "url": "https://github.com/openpak/wii-patcher/releases/download/v0.2.1/OpenPak-Wii-Patcher.zip",
+          "sha256": "de224fda84232858b50cd79bc057a3241bcc56aa1f655c6fee61d9c47d7a478d",
+          "size": 472691,
+          "target": "/",
+          "allowed_prefixes": ["apps/"]
+        }
+      ]
+    },
+    "ds": {
+      "display_name": "Nintendo DS",
+      "required_filesystems": ["fat32"],
+      "supported_firmware": ["DS / DSi"],
+      "artifacts": [
+        {
+          "id": "openpak-ds-patcher",
+          "label": "OpenPak DS Patcher (v2.0.0)",
+          "kind": "file",
+          "required": true,
+          "upstream": false,
+          "url": "https://github.com/openpak/ds-patcher/releases/download/v2.0.0/OpenPak-DS-Patcher.nds",
+          "sha256": "022a605f7e154c2a723a15e7451be2aa35454477ab7353b65e5f8602afddb58d",
+          "size": 291840,
+          "target": "/OpenPak-DS-Patcher.nds",
+          "allowed_prefixes": ["OpenPak-DS-Patcher.nds"]
+        }
+      ]
+    }
+  }
+}

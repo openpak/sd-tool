@@ -1,0 +1,379 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Cursor, Write};
+use std::path::Path;
+
+use chrono::Utc;
+use sd_core::analyze::{CheckLevel, ConsoleKind, analyze_card, detect_console, sha256_hex};
+use sd_core::manifest::{Artifact, ArtifactKind, ConsoleManifest, Manifest};
+use sd_core::recover::{RecoveryAction, list_recovery_options, run_recovery};
+use sd_core::report::{RedactedReport, format_text_report};
+use sd_core::stage::{
+    FailPoint, FileChangeKind, PrepareOptions, apply_stage_plan, apply_stage_plan_with_fault,
+    build_stage_plan, verify_archive_entries,
+};
+use tempfile::TempDir;
+use walkdir::WalkDir;
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+fn put(root: &Path, rel: &str, data: &[u8]) {
+    let full = root.join(rel);
+    if let Some(p) = full.parent() {
+        fs::create_dir_all(p).unwrap();
+    }
+    fs::write(full, data).unwrap();
+}
+
+fn snapshot_tree(root: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut rows = Vec::new();
+    for entry in WalkDir::new(root).into_iter().flatten() {
+        if entry.path().is_file() {
+            let rel = entry
+                .path()
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            rows.push((rel, fs::read(entry.path()).unwrap()));
+        }
+    }
+    rows.sort();
+    rows
+}
+
+fn level_of(root: &Path, label: &str) -> CheckLevel {
+    let manifest = Manifest::embedded().unwrap();
+    let before = snapshot_tree(root);
+    let res = analyze_card(root, Some(ConsoleKind::Switch), &manifest).unwrap();
+    assert_eq!(
+        before,
+        snapshot_tree(root),
+        "analyzer must never modify the SD card"
+    );
+    res.checks
+        .into_iter()
+        .find(|c| c.label == label)
+        .unwrap_or_else(|| panic!("missing check {label}"))
+        .level
+}
+
+fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut buf);
+        let opts = SimpleFileOptions::default();
+        for (name, data) in entries {
+            zw.start_file(*name, opts).unwrap();
+            zw.write_all(data).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+    buf.into_inner()
+}
+
+/// Mirrors `platforms/switch/clients/switch-patcher/inspector/test.py` scenarios end-to-end.
+#[test]
+fn switch_analyzer_matches_inspector_parity() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+
+    assert_eq!(level_of(root, "Atmosphere"), CheckLevel::Fix);
+    assert_eq!(level_of(root, "Hekate"), CheckLevel::Fix);
+    assert_eq!(level_of(root, "Default hosts"), CheckLevel::Info);
+    assert_eq!(level_of(root, "OpenPak package"), CheckLevel::Info);
+
+    let state = "switch/openpak/system/";
+    let boot = "bootloader/hekate_ipl.ini";
+    let original = b"[config]\nautoboot=1\n[CFW]\npkg3=/Atmosphere/Package3\n";
+    let managed = b"[config]\nautoboot=1\n[CFW]\npkg3=/Atmosphere/Package3-openpak\n";
+    let edited_menu = b"[config]\nautoboot=2\n[CFW]\npkg3=/Atmosphere/Package3-openpak\n";
+
+    put(root, boot, edited_menu);
+    put(root, &format!("{state}boot.original"), original);
+    put(root, &format!("{state}boot.managed"), managed);
+    put(root, "atmosphere/package3", b"bad");
+    put(root, "atmosphere/package3-openpak", b"foreign");
+    put(
+        root,
+        "atmosphere/hosts/default.txt",
+        b"# >>> openpak >>>\n1.2.3.4 example.com\n# <<< openpak <<<\n",
+    );
+    put(
+        root,
+        "atmosphere/hosts/emummc.txt",
+        b"127.0.0.1 *nintendo.*\n",
+    );
+    put(root, "atmosphere/hosts/emummc_123.txt.bak", b"saved");
+    put(
+        root,
+        "exosphere.ini",
+        b"[exosphere]\n;blank_prodinfo_sysmmc=1\n;blank_prodinfo_emummc=1\n",
+    );
+
+    assert_eq!(level_of(root, "Hekate"), CheckLevel::Ok);
+    assert_eq!(level_of(root, "Default hosts"), CheckLevel::Ok);
+    assert_eq!(level_of(root, "Other hosts"), CheckLevel::Ok);
+    assert_eq!(level_of(root, "emuMMC hosts"), CheckLevel::Review);
+    assert_eq!(level_of(root, "OpenPak package"), CheckLevel::Review);
+    assert_eq!(level_of(root, "Atmosphere"), CheckLevel::Fix);
+    assert_eq!(level_of(root, "PRODINFO sign-in"), CheckLevel::Info);
+
+    // sysMMC blanking without fallback cert -> Review
+    put(
+        root,
+        "exosphere.ini",
+        b"[exosphere]\nblank_prodinfo_sysmmc=1\n;blank_prodinfo_emummc=1\n",
+    );
+    assert_eq!(level_of(root, "PRODINFO sign-in"), CheckLevel::Review);
+
+    // Mutated launch entry + broken hosts + competing profile + changed cert overlay + Loader KIP
+    let mut bad_boot = managed.to_vec();
+    bad_boot.extend_from_slice(b"payload=custom.bin\n");
+    put(root, boot, &bad_boot);
+    put(
+        root,
+        "exosphere.ini",
+        b"[exosphere]\r\nblank_prodinfo_emummc = 1 ; comment\r\n",
+    );
+    put(root, "atmosphere/hosts/default.txt", b"# >>> openpak >>>\n");
+    put(root, "atmosphere/hosts/emummc_123.txt", b"");
+    put(root, &format!("{state}certificate.managed"), b"old");
+    put(
+        root,
+        "atmosphere/contents/0100000000000800/romfs/ssl_TrustedCerts.bdf",
+        b"changed",
+    );
+    let mut kip = vec![0u8; 256];
+    kip[0..4].copy_from_slice(b"KIP1");
+    kip[0x10] = 1;
+    kip[0x17] = 1;
+    put(root, "atmosphere/kips/override.kip", &kip);
+
+    assert_eq!(level_of(root, "Hekate"), CheckLevel::Fix);
+    assert_eq!(level_of(root, "Certificates"), CheckLevel::Fix);
+    assert_eq!(level_of(root, "Default hosts"), CheckLevel::Review);
+    assert_eq!(level_of(root, "Other hosts"), CheckLevel::Review);
+    assert_eq!(level_of(root, "PRODINFO sign-in"), CheckLevel::Review);
+    assert_eq!(level_of(root, "Loader override"), CheckLevel::Review);
+
+    // Adding OpenPak fallback client cert resolves PRODINFO blanking warning
+    put(
+        root,
+        "atmosphere/config/openpak/ssl_client.pem",
+        b"-----BEGIN CERTIFICATE-----\n",
+    );
+    put(
+        root,
+        "atmosphere/config/openpak/ssl_client_key.pem",
+        b"-----BEGIN RSA PRIVATE KEY-----\n",
+    );
+    assert_eq!(level_of(root, "PRODINFO sign-in"), CheckLevel::Ok);
+
+    // Oversize KIP does not match fusee header length -> Info
+    let mut oversize_kip = kip.clone();
+    oversize_kip.extend_from_slice(b"extra");
+    put(root, "atmosphere/kips/override.kip", &oversize_kip);
+    assert_eq!(level_of(root, "Loader override"), CheckLevel::Info);
+}
+
+#[test]
+fn archive_validation_blocks_zip_slip_and_prefix_escape() {
+    let zip_slip = make_zip(&[("../outside.txt", b"evil")]);
+    let artifact = Artifact {
+        id: "test-zip".into(),
+        label: "Test".into(),
+        kind: ArtifactKind::Zip,
+        required: true,
+        upstream: false,
+        url: "https://example.invalid/test.zip".into(),
+        sha256: sha256_hex(&zip_slip),
+        size: zip_slip.len() as u64,
+        target: "/".into(),
+        allowed_prefixes: vec!["atmosphere/".into()],
+    };
+    assert!(verify_archive_entries(&artifact, &zip_slip).is_err());
+
+    let outside_prefix = make_zip(&[("switch/other.nro", b"nope")]);
+    assert!(verify_archive_entries(&artifact, &outside_prefix).is_err());
+
+    let valid = make_zip(&[
+        ("atmosphere/package3-openpak", b"pkg-bytes"),
+        ("__MACOSX/._package3-openpak", b"junk"),
+    ]);
+    let items = verify_archive_entries(&artifact, &valid).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].0, "/atmosphere/package3-openpak");
+}
+
+#[test]
+fn transactional_staging_rollback_and_offline_recovery() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+
+    // Seed pre-existing files on SD.
+    put(root, "atmosphere/package3-openpak", b"old-pkg");
+    put(
+        root,
+        "switch/openpak/system/boot.original",
+        b"[config]\n[CFW]\npkg3=atmosphere/package3\n",
+    );
+    put(root, "bootloader/hekate_ipl.ini", b"BROKEN INI");
+    put(root, "atmosphere/._package3", b"appledouble");
+
+    let zip_bytes = make_zip(&[
+        ("atmosphere/package3-openpak", b"new-pkg-v2"),
+        (
+            "bootloader/ini/openpak.ini",
+            b"[OpenPak (emuMMC)]\npkg3=atmosphere/package3-openpak\n",
+        ),
+    ]);
+    let nsp_bytes = b"fake-nsp-content".to_vec();
+
+    let mut consoles = BTreeMap::new();
+    consoles.insert(
+        "switch".to_string(),
+        ConsoleManifest {
+            display_name: "Nintendo Switch".into(),
+            required_filesystems: vec!["fat32".into()],
+            supported_firmware: vec!["23.6.0".into()],
+            switch_rules: Manifest::embedded().unwrap().switch_rules().ok().cloned(),
+            artifacts: vec![
+                Artifact {
+                    id: "boot-zip".into(),
+                    label: "Boot Zip".into(),
+                    kind: ArtifactKind::Zip,
+                    required: true,
+                    upstream: false,
+                    url: "https://example.invalid/boot.zip".into(),
+                    sha256: sha256_hex(&zip_bytes),
+                    size: zip_bytes.len() as u64,
+                    target: "/".into(),
+                    allowed_prefixes: vec!["atmosphere/".into(), "bootloader/".into()],
+                },
+                Artifact {
+                    id: "patcher-nsp".into(),
+                    label: "Patcher NSP".into(),
+                    kind: ArtifactKind::File,
+                    required: true,
+                    upstream: false,
+                    url: "https://example.invalid/patcher.nsp".into(),
+                    sha256: sha256_hex(&nsp_bytes),
+                    size: nsp_bytes.len() as u64,
+                    target: "/switch/openpak/patcher.nsp".into(),
+                    allowed_prefixes: vec!["switch/openpak/".into()],
+                },
+            ],
+        },
+    );
+
+    let manifest = Manifest {
+        schema_version: 1,
+        manifest_id: "test-manifest".into(),
+        generated_at: Utc::now(),
+        expires_at: Utc::now() + chrono::Duration::days(30),
+        consoles,
+    };
+
+    let mut blobs = BTreeMap::new();
+    blobs.insert("boot-zip".into(), zip_bytes);
+    blobs.insert("patcher-nsp".into(), nsp_bytes.clone());
+
+    let opts = PrepareOptions {
+        console: ConsoleKind::Switch,
+        include_upstream: false,
+        enforce_manifest_expiry: true,
+    };
+    let plan = build_stage_plan(root, &manifest, &opts, &blobs).unwrap();
+    assert_eq!(plan.changes.len(), 3);
+    assert_eq!(plan.changes[0].kind, FileChangeKind::Update);
+    assert_eq!(plan.changes[1].kind, FileChangeKind::Add);
+    assert_eq!(plan.changes[2].kind, FileChangeKind::Add);
+
+    // Fault injection at every phase must leave the SD card untouched.
+    for fp in [
+        FailPoint::AfterBackup,
+        FailPoint::AfterStage,
+        FailPoint::DuringCommit(1),
+    ] {
+        assert!(apply_stage_plan_with_fault(root, &plan, Some(fp)).is_err());
+        assert_eq!(
+            fs::read(root.join("atmosphere/package3-openpak")).unwrap(),
+            b"old-pkg"
+        );
+        assert!(!root.join("bootloader/ini/openpak.ini").exists());
+        assert!(!root.join("switch/openpak/patcher.nsp").exists());
+    }
+
+    // Real commit succeeds and writes receipt.
+    let receipt = apply_stage_plan(root, &plan).unwrap();
+    assert_eq!(
+        fs::read(root.join("atmosphere/package3-openpak")).unwrap(),
+        b"new-pkg-v2"
+    );
+    assert_eq!(
+        fs::read(root.join("switch/openpak/patcher.nsp")).unwrap(),
+        nsp_bytes
+    );
+
+    // User manually edits openpak.ini afterwards -> revert must keep that user edit!
+    put(root, "bootloader/ini/openpak.ini", b"user-custom-edit");
+    let res = run_recovery(
+        root,
+        &RecoveryAction::RevertReceipt {
+            receipt_id: receipt.receipt_id.clone(),
+        },
+    )
+    .unwrap();
+    assert!(
+        res.summary
+            .contains("1 user-modified file(s) kept untouched")
+    );
+    assert_eq!(
+        fs::read(root.join("atmosphere/package3-openpak")).unwrap(),
+        b"old-pkg"
+    );
+    assert_eq!(
+        fs::read(root.join("bootloader/ini/openpak.ini")).unwrap(),
+        b"user-custom-edit"
+    );
+    assert!(!root.join("switch/openpak/patcher.nsp").exists());
+
+    // Offline recovery: restore boot.original & clean ._ AppleDouble file.
+    let options = list_recovery_options(root);
+    assert!(
+        options
+            .iter()
+            .any(|o| o.action == RecoveryAction::RestoreHekateOriginal)
+    );
+    assert!(
+        options
+            .iter()
+            .any(|o| o.action == RecoveryAction::FixMacOsAttributes)
+    );
+    run_recovery(root, &RecoveryAction::RestoreHekateOriginal).unwrap();
+    assert_eq!(
+        fs::read(root.join("bootloader/hekate_ipl.ini")).unwrap(),
+        b"[config]\n[CFW]\npkg3=atmosphere/package3\n"
+    );
+    run_recovery(root, &RecoveryAction::FixMacOsAttributes).unwrap();
+    assert!(!root.join("atmosphere/._package3").exists());
+}
+
+#[test]
+fn redacted_report_never_leaks_local_paths() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    put(root, "wiiu/environments/aroma/dummy", b"1");
+    assert_eq!(detect_console(root), Some(ConsoleKind::WiiU));
+
+    let manifest = Manifest::embedded().unwrap();
+    let analysis = analyze_card(root, None, &manifest).unwrap();
+    let text = format_text_report(&analysis);
+    let json = serde_json::to_string(&RedactedReport::from_analysis(&analysis)).unwrap();
+
+    let local_path_str = root.display().to_string();
+    assert!(!text.contains(&local_path_str));
+    assert!(!json.contains(&local_path_str));
+    assert!(text.contains("Wii U"));
+}

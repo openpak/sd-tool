@@ -1,0 +1,16 @@
+[package]
+name = "sd-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "openpak-sd-gui"
+path = "src/main.rs"
+
+[dependencies]
+iced.workspace = true
+rfd.workspace = true
+sd-core = { path = "../sd-core" }
