@@ -183,6 +183,7 @@ jobs:
           > **Note:** Alpha builds are unsigned; macOS Gatekeeper or Windows SmartScreen may prompt before first launch. Back up your SD card before making changes.
           EOF
           gh release create "${TAG}" \
+            -R "${{ github.repository }}" \
             openpak-sd-tool-* SHA256SUMS.txt \
             --title "OpenPak SD Tool ${TAG}" \
             --notes-file notes.md \
