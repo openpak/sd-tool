@@ -27,7 +27,17 @@ pub struct ConsoleManifest {
     pub supported_firmware: Vec<String>,
     #[serde(default)]
     pub switch_rules: Option<SwitchRules>,
+    #[serde(default)]
+    pub wiiu_rules: Option<WiiURules>,
     pub artifacts: Vec<Artifact>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WiiURules {
+    pub patcher_label: String,
+    pub patcher_wuhb_sha256: String,
+    pub module_wms_sha256: String,
+    pub plugin_wps_sha256: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +155,12 @@ impl Manifest {
             .and_then(|c| c.switch_rules.as_ref())
             .ok_or_else(|| SdError::Manifest("missing switch_rules in manifest".into()))
     }
+
+    pub fn wiiu_rules(&self) -> Result<&WiiURules> {
+        self.console(ConsoleKind::WiiU)
+            .and_then(|c| c.wiiu_rules.as_ref())
+            .ok_or_else(|| SdError::Manifest("missing wiiu_rules in manifest".into()))
+    }
 }
 
 #[cfg(test)]
@@ -172,6 +188,10 @@ mod tests {
         let sw = m.switch_rules().expect("switch rules");
         assert_eq!(sw.package_size, 0x80_0000);
         assert_eq!(sw.outdated_openpak_packages.len(), 13);
+        let wiiu = m.wiiu_rules().expect("wiiu rules");
+        assert!(!wiiu.patcher_wuhb_sha256.is_empty());
+        assert!(!wiiu.module_wms_sha256.is_empty());
+        assert!(!wiiu.plugin_wps_sha256.is_empty());
     }
 
     #[test]

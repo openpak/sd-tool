@@ -238,6 +238,7 @@ fn transactional_staging_rollback_and_offline_recovery() {
             required_filesystems: vec!["fat32".into()],
             supported_firmware: vec!["23.6.0".into()],
             switch_rules: Manifest::embedded().unwrap().switch_rules().ok().cloned(),
+            wiiu_rules: None,
             artifacts: vec![
                 Artifact {
                     id: "boot-zip".into(),
@@ -376,4 +377,231 @@ fn redacted_report_never_leaks_local_paths() {
     assert!(!text.contains(&local_path_str));
     assert!(!json.contains(&local_path_str));
     assert!(text.contains("Wii U"));
+}
+
+#[test]
+fn wiiu_analyzer_staging_and_offline_recovery() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let manifest = Manifest::embedded().unwrap();
+
+    // Missing EnvironmentLoader & Aroma -> Fix
+    let initial = analyze_card(root, Some(ConsoleKind::WiiU), &manifest).unwrap();
+    let find_level = |res: &sd_core::AnalysisResult, id: &str| {
+        res.checks
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("missing check {id}"))
+            .level
+    };
+    assert_eq!(find_level(&initial, "wiiu.env_loader"), CheckLevel::Fix);
+    assert_eq!(find_level(&initial, "wiiu.aroma"), CheckLevel::Fix);
+    assert_eq!(find_level(&initial, "wiiu.patcher"), CheckLevel::Info);
+
+    // Stage upstream EnvironmentLoader + Aroma + OpenPak Wii U Patcher via transactional stager.
+    let env_zip = make_zip(&[("wiiu/payload.rpx", b"env-loader")]);
+    let aroma_zip = make_zip(&[
+        ("wiiu/environments/aroma/root.rpx", b"root"),
+        (
+            "wiiu/environments/aroma/modules/setup/00_mocha.rpx",
+            b"mocha",
+        ),
+        (
+            "wiiu/environments/aroma/modules/setup/10_wums_loader.rpx",
+            b"wums",
+        ),
+        (
+            "wiiu/environments/aroma/modules/PluginBackend.wms",
+            b"backend",
+        ),
+        (
+            "wiiu/environments/aroma/modules/AromaBaseModule.wms",
+            b"base",
+        ),
+    ]);
+    let wuhb_bytes = b"openpak-wiiu-patcher-wuhb".to_vec();
+    let mod_bytes = b"openpak-module-wms".to_vec();
+    let plug_bytes = b"openpak-plugin-wps".to_vec();
+
+    let mut consoles = BTreeMap::new();
+    consoles.insert(
+        "wiiu".to_string(),
+        ConsoleManifest {
+            display_name: "Wii U".into(),
+            required_filesystems: vec!["fat32".into()],
+            supported_firmware: vec!["5.5.5".into(), "5.5.6".into()],
+            switch_rules: None,
+            wiiu_rules: Some(sd_core::WiiURules {
+                patcher_label: "OpenPak Wii U Patcher (test)".into(),
+                patcher_wuhb_sha256: sha256_hex(&wuhb_bytes),
+                module_wms_sha256: sha256_hex(&mod_bytes),
+                plugin_wps_sha256: sha256_hex(&plug_bytes),
+            }),
+            artifacts: vec![
+                Artifact {
+                    id: "openpak-wiiu-patcher".into(),
+                    label: "Patcher".into(),
+                    kind: ArtifactKind::File,
+                    required: true,
+                    upstream: false,
+                    url: "https://example.invalid/patcher.wuhb".into(),
+                    sha256: sha256_hex(&wuhb_bytes),
+                    size: wuhb_bytes.len() as u64,
+                    target: "/wiiu/apps/OpenPak-Wii-U-Patcher.wuhb".into(),
+                    allowed_prefixes: vec!["wiiu/apps/".into()],
+                },
+                Artifact {
+                    id: "upstream-env".into(),
+                    label: "EnvLoader".into(),
+                    kind: ArtifactKind::Zip,
+                    required: false,
+                    upstream: true,
+                    url: "https://example.invalid/env.zip".into(),
+                    sha256: sha256_hex(&env_zip),
+                    size: env_zip.len() as u64,
+                    target: "/".into(),
+                    allowed_prefixes: vec!["wiiu/".into()],
+                },
+                Artifact {
+                    id: "upstream-aroma".into(),
+                    label: "Aroma".into(),
+                    kind: ArtifactKind::Zip,
+                    required: false,
+                    upstream: true,
+                    url: "https://example.invalid/aroma.zip".into(),
+                    sha256: sha256_hex(&aroma_zip),
+                    size: aroma_zip.len() as u64,
+                    target: "/".into(),
+                    allowed_prefixes: vec!["wiiu/".into()],
+                },
+            ],
+        },
+    );
+    let test_manifest = Manifest {
+        schema_version: 1,
+        manifest_id: "wiiu-test".into(),
+        generated_at: Utc::now(),
+        expires_at: Utc::now() + chrono::Duration::days(30),
+        consoles,
+    };
+
+    let mut blobs = BTreeMap::new();
+    blobs.insert("openpak-wiiu-patcher".into(), wuhb_bytes);
+    blobs.insert("upstream-env".into(), env_zip);
+    blobs.insert("upstream-aroma".into(), aroma_zip);
+
+    let plan = build_stage_plan(
+        root,
+        &test_manifest,
+        &PrepareOptions {
+            console: ConsoleKind::WiiU,
+            include_upstream: true,
+            enforce_manifest_expiry: true,
+        },
+        &blobs,
+    )
+    .unwrap();
+    apply_stage_plan(root, &plan).unwrap();
+
+    // Activate OpenPak Aroma module/plugin + backups + autoboot + cached redirects + competing Pretendo plugin + disabled flag.
+    put(root, "wiiu/environments/default.cfg", b"aroma\n");
+    put(
+        root,
+        "wiiu/environments/aroma/modules/Inkay-openpak.wms",
+        &mod_bytes,
+    );
+    put(
+        root,
+        "wiiu/environments/aroma/plugins/Inkay-openpak.wps",
+        &plug_bytes,
+    );
+    put(root, "wiiu/openpak/system/module.managed", &mod_bytes);
+    put(root, "wiiu/openpak/system/module.absent", b"");
+    put(root, "wiiu/openpak/system/plugin.managed", &plug_bytes);
+    put(root, "wiiu/openpak/system/plugin.original", b"USER_ORIG");
+    put(root, "wiiu/openpak/system/config.flag-was-off", b"");
+    put(
+        root,
+        "wiiu/environments/aroma/plugins/Inkay.wps",
+        b"pretendo-inkay",
+    );
+    put(
+        root,
+        "wiiu/environments/aroma/plugins/config/inkay.json",
+        br#"{"storageitems":{"connect_to_network":false}}"#,
+    );
+    put(
+        root,
+        "wiiu/openpak/redirects.json",
+        br#"{"version":18,"payload":{"all":["openpak.org"]}}"#,
+    );
+
+    assert_eq!(detect_console(root), Some(ConsoleKind::WiiU));
+    let scanned = analyze_card(root, None, &test_manifest).unwrap();
+    assert_eq!(find_level(&scanned, "wiiu.env_loader"), CheckLevel::Ok);
+    assert_eq!(find_level(&scanned, "wiiu.aroma"), CheckLevel::Ok);
+    assert_eq!(find_level(&scanned, "wiiu.autoboot"), CheckLevel::Ok);
+    assert_eq!(find_level(&scanned, "wiiu.patcher"), CheckLevel::Ok);
+    assert_eq!(find_level(&scanned, "wiiu.module"), CheckLevel::Ok);
+    assert_eq!(find_level(&scanned, "wiiu.plugin"), CheckLevel::Ok);
+    assert_eq!(find_level(&scanned, "wiiu.foreign_inkay"), CheckLevel::Fix);
+    assert_eq!(
+        find_level(&scanned, "wiiu.inkay_config"),
+        CheckLevel::Review
+    );
+    assert_eq!(find_level(&scanned, "wiiu.redirects"), CheckLevel::Ok);
+
+    // Offline recovery: park competing Pretendo Inkay & enable connect_to_network.
+    let opts = list_recovery_options(root);
+    assert!(
+        opts.iter()
+            .any(|o| matches!(o.action, RecoveryAction::ParkForeignWiiUInkay { .. }))
+    );
+    assert!(
+        opts.iter()
+            .any(|o| o.action == RecoveryAction::EnableWiiUInkayFlag)
+    );
+    assert!(
+        opts.iter()
+            .any(|o| o.action == RecoveryAction::RestoreWiiUNintendo)
+    );
+
+    run_recovery(
+        root,
+        &RecoveryAction::ParkForeignWiiUInkay {
+            rel_path: "wiiu/environments/aroma/plugins/Inkay.wps".into(),
+        },
+    )
+    .unwrap();
+    run_recovery(root, &RecoveryAction::EnableWiiUInkayFlag).unwrap();
+
+    let clean = analyze_card(root, None, &test_manifest).unwrap();
+    assert_eq!(find_level(&clean, "wiiu.foreign_inkay"), CheckLevel::Ok);
+    assert_eq!(find_level(&clean, "wiiu.inkay_config"), CheckLevel::Ok);
+
+    // Externally tampered module triggers Fix (Backup.cpp parity).
+    put(
+        root,
+        "wiiu/environments/aroma/modules/Inkay-openpak.wms",
+        b"TAMPERED",
+    );
+    let tampered = analyze_card(root, None, &test_manifest).unwrap();
+    assert_eq!(find_level(&tampered, "wiiu.module"), CheckLevel::Fix);
+
+    // Offline switch back to Nintendo restores plugin.original, removes module (.absent),
+    // and flips connect_to_network back to false because config.flag-was-off existed.
+    run_recovery(root, &RecoveryAction::RestoreWiiUNintendo).unwrap();
+    assert!(
+        !root
+            .join("wiiu/environments/aroma/modules/Inkay-openpak.wms")
+            .exists()
+    );
+    assert_eq!(
+        fs::read(root.join("wiiu/environments/aroma/plugins/Inkay-openpak.wps")).unwrap(),
+        b"USER_ORIG"
+    );
+    assert_eq!(
+        sd_core::analyze::read_wiiu_inkay_connect_flag(root),
+        Some(false)
+    );
 }

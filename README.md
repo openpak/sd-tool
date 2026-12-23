@@ -6,16 +6,19 @@ Standalone cross-platform PC utility for analyzing, preparing, and recovering co
 
 | | |
 | --- | --- |
-| Consoles | Nintendo Switch (primary), plus Wii U, 3DS, Wii, and DS manifest profiles |
+| Consoles | Nintendo Switch and Wii U (full parity), plus 3DS, Wii, and DS manifest profiles |
 | Platforms | Windows (`x86_64`), macOS (`aarch64` / `x86_64`), Linux (`x86_64` / `aarch64`) |
 | Binaries | `openpak-sd-gui` (native desktop app) and `openpak-sd` (headless CLI) |
 | Licence | AGPL-3.0-only, see [LICENSE](LICENSE) |
 
 ## What it does
 
-- **Analyze SD (read-only):** Detects removable SD cards (or local backup folders), checks FAT32 vs. exFAT and macOS AppleDouble (`._*`) / FAT archive flags, and runs full parity checks with [OpenPak Switch Patcher's SD Inspector](https://github.com/openpak/switch-patcher/tree/main/inspector) (`atmosphere/package3`, `package3-openpak`, `hekate_ipl.ini` reconciliation against `boot.original`/`boot.managed`, `emuMMC/emummc.ini`, certificate overlays, Loader KIP overrides, `atmosphere/hosts/` rules and competing profiles, `exosphere.ini` PRODINFO blanking + fallback cert, and legacy `openpak.nro`), plus profiles for Wii U, 3DS, Wii, and DS.
-- **Prepare / Update SD (file-level, transactional):** Downloads verified OpenPak release files (and optionally official upstream open-source Atmosphère & Hekate directly from upstream GitHub releases) checked by exact byte length and SHA-256 against [`manifests/sd-manifest.json`](manifests/sd-manifest.json). Shows a dry-run diff before writing, rejects zip-slip/symlinks/prefix escapes, backs up overwritten files to `/openpak-sd-backups/<timestamp>/` with a `receipt.json`, stages and verifies read-back hashes, and rolls back automatically on failure.
-- **Offline PC Recovery:** Works 100% offline to roll back interrupted transactions, restore `boot.original` or `boot.managed` to `/bootloader/hekate_ipl.ini`, park conflicting Loader KIPs without deleting them, clean macOS `._*` files and archive bits, or revert a previous `openpak-sd` receipt while preserving any files edited afterwards.
+- **Analyze SD (read-only):** Detects removable SD cards (or local backup folders), checks FAT32 vs. exFAT and macOS AppleDouble (`._*`) / FAT archive flags, and runs full parity checks for:
+  - **Nintendo Switch** (parity with [OpenPak Switch Patcher's SD Inspector](https://github.com/openpak/switch-patcher/tree/main/inspector)): `atmosphere/package3`, `package3-openpak`, `hekate_ipl.ini` reconciliation against `boot.original`/`boot.managed`, `emuMMC/emummc.ini`, certificate overlays, Loader KIP overrides, `atmosphere/hosts/` rules and competing profiles, `exosphere.ini` PRODINFO blanking + fallback cert, and retired `openpak.nro`.
+  - **Wii U** (parity with [OpenPak Wii U Patcher](https://github.com/openpak/wiiu-patcher)): EnvironmentLoader (`/wiiu/payload.rpx`), Aroma environment & core modules (`root.rpx`, `00_mocha.rpx`, `10_wums_loader.rpx`, `PluginBackend.wms`, `AromaBaseModule.wms`), default environment (`/wiiu/environments/default.cfg`), `OpenPak-Wii-U-Patcher.wuhb` digest, `Inkay-openpak.wms` / `Inkay-openpak.wps` ownership and `/wiiu/openpak/system/` backups, competing Inkay/Pretendo plugin detection, `inkay.json` `connect_to_network` flag, and cached `/wiiu/openpak/redirects.json`.
+  - **3DS, Wii, and DS** manifest profiles.
+- **Prepare / Update SD (file-level, transactional):** Downloads verified OpenPak release files (and optionally official upstream open-source Atmosphère + Hekate for Switch, or EnvironmentLoader + Aroma for Wii U, directly from upstream GitHub releases) checked by exact byte length and SHA-256 against [`manifests/sd-manifest.json`](manifests/sd-manifest.json). Shows a dry-run diff before writing, rejects zip-slip/symlinks/prefix escapes, backs up overwritten files to `/openpak-sd-backups/<timestamp>/` with a `receipt.json`, stages and verifies read-back hashes, and rolls back automatically on failure.
+- **Offline PC Recovery:** Works 100% offline to roll back interrupted transactions, restore Switch `boot.original`/`boot.managed`, park conflicting Switch Loader KIPs or competing Wii U Inkay plugins without deleting them, enable Wii U `connect_to_network`, switch a Wii U SD card back to Nintendo offline (restoring `/wiiu/openpak/system` originals and `config.flag-was-off`), clean macOS `._*` files and archive bits, or revert a previous `openpak-sd` receipt while preserving any files edited afterwards.
 - **Redacted Support Reports:** Copies or saves a clean diagnostic report (`.txt` or `.json`) stripped of local paths, host usernames, serial numbers, game lists, and saves.
 
 ## Safety boundaries
@@ -45,9 +48,9 @@ openpak-sd scan /path/to/sdcard
 # Print or save a redacted support report
 openpak-sd report /path/to/sdcard --out openpak-sd-report.txt
 
-# Preview (dry-run) or apply OpenPak Switch files
+# Preview (dry-run) or apply OpenPak Switch or Wii U files
 openpak-sd prepare /path/to/sdcard --console switch --dry-run
-openpak-sd prepare /path/to/sdcard --console switch
+openpak-sd prepare /path/to/sdcard --console wiiu --include-upstream --dry-run
 
 # List or apply offline PC recovery actions
 openpak-sd recover /path/to/sdcard

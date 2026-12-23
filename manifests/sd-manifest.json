@@ -91,6 +91,12 @@
       "display_name": "Wii U",
       "required_filesystems": ["fat32"],
       "supported_firmware": ["5.5.5", "5.5.6"],
+      "wiiu_rules": {
+        "patcher_label": "OpenPak Wii U Patcher (v0.6.5)",
+        "patcher_wuhb_sha256": "acd7b97f526639941d639b515de81c5862025c94368c46cf7b02c4b33513b35f",
+        "module_wms_sha256": "9fd8545bbe7979dad6cf5a5b9c52c5523e8e04eb2b844387286b755c10a5db77",
+        "plugin_wps_sha256": "9e6d3f0afe459ce6a786e2cbe1e5f45bde5cefe1d77781e1bd645a09420a03cc"
+      },
       "artifacts": [
         {
           "id": "openpak-wiiu-patcher",
@@ -103,6 +109,30 @@
           "size": 2842720,
           "target": "/wiiu/apps/OpenPak-Wii-U-Patcher.wuhb",
           "allowed_prefixes": ["wiiu/apps/"]
+        },
+        {
+          "id": "upstream-environment-loader",
+          "label": "Official EnvironmentLoader (v0.3.2)",
+          "kind": "zip",
+          "required": false,
+          "upstream": true,
+          "url": "https://github.com/wiiu-env/EnvironmentLoader/releases/download/v0.3.2/EnvironmentLoader_v0_3_2.zip",
+          "sha256": "5c867b2b246ebf59911b870f732da5705e6af37031d63b3d8f3f62cd96176857",
+          "size": 201406,
+          "target": "/",
+          "allowed_prefixes": ["wiiu/"]
+        },
+        {
+          "id": "upstream-aroma",
+          "label": "Official Aroma Base (Beta-27)",
+          "kind": "zip",
+          "required": false,
+          "upstream": true,
+          "url": "https://github.com/wiiu-env/Aroma/releases/download/beta-27/aroma-beta-27.zip",
+          "sha256": "b60ed0fba99cb3d34735d144002effb86b2c0b9dcd5f26a4d912796645e47051",
+          "size": 6595799,
+          "target": "/",
+          "allowed_prefixes": ["wiiu/"]
         }
       ]
     },

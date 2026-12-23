@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::drives::{MediaHealth, inspect_media};
 use crate::error::Result;
-use crate::manifest::{Manifest, SwitchRules};
+use crate::manifest::{Manifest, SwitchRules, WiiURules};
 
 pub const OPENPAK_HOSTS_BEGIN: &str = "# >>> openpak >>>";
 pub const OPENPAK_HOSTS_END: &str = "# <<< openpak <<<";
@@ -193,7 +193,10 @@ pub fn analyze_card(
             let rules = manifest.switch_rules()?;
             checks.extend(analyze_switch(root, rules));
         }
-        ConsoleKind::WiiU => checks.extend(analyze_wiiu(root)),
+        ConsoleKind::WiiU => {
+            let rules = manifest.wiiu_rules()?;
+            checks.extend(analyze_wiiu(root, rules));
+        }
         ConsoleKind::ThreeDs => checks.extend(analyze_3ds(root)),
         ConsoleKind::Wii => checks.extend(analyze_wii(root)),
         ConsoleKind::Ds => checks.extend(analyze_ds(root)),
@@ -825,73 +828,448 @@ fn inspect_switch_exosphere(root: &Path) -> SdCheck {
     check
 }
 
-// --- Wii U, 3DS, Wii, DS analyzers (v2 profiles) ---
+// --- Wii U analyzer (full parity with openpak/wiiu-patcher) ---
 
-fn analyze_wiiu(root: &Path) -> Vec<SdCheck> {
+const WIIU_AROMA_DIR: &str = "wiiu/environments/aroma";
+const WIIU_STATE_DIR: &str = "wiiu/openpak/system";
+const WIIU_PATCHER_WUHB: &str = "wiiu/apps/OpenPak-Wii-U-Patcher.wuhb";
+const WIIU_MODULE_WMS: &str = "wiiu/environments/aroma/modules/Inkay-openpak.wms";
+const WIIU_PLUGIN_WPS: &str = "wiiu/environments/aroma/plugins/Inkay-openpak.wps";
+const WIIU_INKAY_CONFIG: &str = "wiiu/environments/aroma/plugins/config/inkay.json";
+const WIIU_REDIRECTS_JSON: &str = "wiiu/openpak/redirects.json";
+
+const AROMA_REQUIRED_FILES: &[&str] = &[
+    "root.rpx",
+    "modules/setup/00_mocha.rpx",
+    "modules/setup/10_wums_loader.rpx",
+    "modules/PluginBackend.wms",
+    "modules/AromaBaseModule.wms",
+];
+
+/// Find competing Inkay `.wms` / `.wps` files (e.g. Pretendo's Inkay) under Aroma's
+/// `modules/` and `plugins/` directories. Returns SD-relative paths without a leading slash.
+pub fn find_foreign_wiiu_inkay(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for subdir in ["modules", "plugins"] {
+        let dir = root.join(WIIU_AROMA_DIR).join(subdir);
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let lower = name.to_ascii_lowercase();
+            let is_inkay =
+                lower.starts_with("inkay") && (lower.ends_with(".wms") || lower.ends_with(".wps"));
+            if is_inkay && !lower.starts_with("inkay-openpak.") {
+                found.push(format!("{WIIU_AROMA_DIR}/{subdir}/{name}"));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Read `connect_to_network` from Aroma's `inkay.json` if the file and key exist.
+pub fn read_wiiu_inkay_connect_flag(root: &Path) -> Option<bool> {
+    let text = fs::read_to_string(root.join(WIIU_INKAY_CONFIG)).ok()?;
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+        if let Some(b) = val.get("connect_to_network").and_then(|v| v.as_bool()) {
+            return Some(b);
+        }
+        // WUPS storage nests values under `storageitems` in some versions.
+        if let Some(b) = val
+            .get("storageitems")
+            .and_then(|s| s.get("connect_to_network"))
+            .and_then(|v| v.as_bool())
+        {
+            return Some(b);
+        }
+    }
+    // Fallback string scan matching wiiu-patcher's readFlag().
+    let idx = text.find("\"connect_to_network\"")?;
+    let colon = text[idx..].find(':')? + idx;
+    let rest = text[colon + 1..].trim_start();
+    if rest.starts_with("false") {
+        Some(false)
+    } else if rest.starts_with("true") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn analyze_wiiu(root: &Path, rules: &WiiURules) -> Vec<SdCheck> {
     let mut checks = Vec::new();
-    let aroma_dir = root.join("wiiu/environments/aroma");
-    checks.push(if aroma_dir.is_dir() {
+
+    // 1. EnvironmentLoader (/wiiu/payload.rpx)
+    let payload_rpx = root.join("wiiu/payload.rpx");
+    checks.push(if payload_rpx.is_file() {
         SdCheck {
-            id: "wiiu.aroma".into(),
+            id: "wiiu.env_loader".into(),
             level: CheckLevel::Ok,
-            label: "Aroma environment".into(),
-            path: "/wiiu/environments/aroma".into(),
-            detail: "Aroma environment folder found.".into(),
-            advice: "Keep Aroma configured for coldboot.".into(),
+            label: "EnvironmentLoader".into(),
+            path: "/wiiu/payload.rpx".into(),
+            detail: "EnvironmentLoader payload found.".into(),
+            advice: "Required to boot into Aroma.".into(),
             observed_sha256: None,
         }
     } else {
         SdCheck {
-            id: "wiiu.aroma".into(),
+            id: "wiiu.env_loader".into(),
             level: CheckLevel::Fix,
-            label: "Aroma environment".into(),
-            path: "/wiiu/environments/aroma".into(),
-            detail: "Aroma environment directory is missing.".into(),
-            advice: "Install Aroma on your Wii U SD card before running OpenPak Wii U Patcher."
+            label: "EnvironmentLoader".into(),
+            path: "/wiiu/payload.rpx".into(),
+            detail: "Missing /wiiu/payload.rpx (EnvironmentLoader).".into(),
+            advice: "Use Prepare SD with official upstream CFW enabled to install EnvironmentLoader and Aroma."
                 .into(),
             observed_sha256: None,
         }
     });
 
-    let patcher = root.join("wiiu/apps/OpenPak-Wii-U-Patcher.wuhb");
-    checks.push(if patcher.is_file() {
-        let sha = fs::read(&patcher).ok().map(|b| sha256_hex(&b));
-        SdCheck {
-            id: "wiiu.patcher".into(),
+    // 2. Aroma environment & core modules
+    let aroma_dir = root.join(WIIU_AROMA_DIR);
+    if !aroma_dir.is_dir() {
+        checks.push(SdCheck {
+            id: "wiiu.aroma".into(),
+            level: CheckLevel::Fix,
+            label: "Aroma environment".into(),
+            path: format!("/{WIIU_AROMA_DIR}"),
+            detail: "Aroma environment directory is missing.".into(),
+            advice:
+                "Use Prepare SD with official upstream CFW enabled to stage Aroma on this SD card."
+                    .into(),
+            observed_sha256: None,
+        });
+    } else {
+        let missing: Vec<&str> = AROMA_REQUIRED_FILES
+            .iter()
+            .copied()
+            .filter(|rel| !aroma_dir.join(rel).is_file())
+            .collect();
+        if missing.is_empty() {
+            checks.push(SdCheck {
+                id: "wiiu.aroma".into(),
+                level: CheckLevel::Ok,
+                label: "Aroma environment".into(),
+                path: format!("/{WIIU_AROMA_DIR}"),
+                detail: "Aroma environment and core setup modules are present.".into(),
+                advice: "Keep Aroma configured for coldboot via PayloadLoaderInstaller.".into(),
+                observed_sha256: None,
+            });
+        } else {
+            checks.push(SdCheck {
+                id: "wiiu.aroma".into(),
+                level: CheckLevel::Fix,
+                label: "Aroma environment".into(),
+                path: format!("/{WIIU_AROMA_DIR}"),
+                detail: format!("Incomplete Aroma install; missing {}.", missing.join(", ")),
+                advice: "Reinstall official Aroma (Prepare SD with upstream CFW checked).".into(),
+                observed_sha256: None,
+            });
+        }
+    }
+
+    // 3. Default environment / coldboot advisory
+    let default_cfg = root.join("wiiu/environments/default.cfg");
+    checks.push(match fs::read_to_string(&default_cfg) {
+        Ok(content) if content.trim().eq_ignore_ascii_case("aroma") => SdCheck {
+            id: "wiiu.autoboot".into(),
             level: CheckLevel::Ok,
-            label: "OpenPak Wii U Patcher".into(),
-            path: "/wiiu/apps/OpenPak-Wii-U-Patcher.wuhb".into(),
-            detail: "OpenPak Wii U Patcher is present on the SD card.".into(),
-            advice: "Launch it from the Wii U Menu to switch between OpenPak and Nintendo.".into(),
-            observed_sha256: sha,
+            label: "Default environment".into(),
+            path: "/wiiu/environments/default.cfg".into(),
+            detail: "Aroma is set as the default boot environment.".into(),
+            advice:
+                "Make sure coldboot autoboot is enabled in PayloadLoaderInstaller for SpotPass."
+                    .into(),
+            observed_sha256: None,
+        },
+        Ok(content) => SdCheck {
+            id: "wiiu.autoboot".into(),
+            level: CheckLevel::Review,
+            label: "Default environment".into(),
+            path: "/wiiu/environments/default.cfg".into(),
+            detail: format!(
+                "Default environment is set to '{}' instead of 'aroma'.",
+                content.trim()
+            ),
+            advice: "Hold X on boot to set Aroma as the default environment for OpenPak.".into(),
+            observed_sha256: None,
+        },
+        Err(_) => SdCheck {
+            id: "wiiu.autoboot".into(),
+            level: CheckLevel::Info,
+            label: "Default environment".into(),
+            path: "/wiiu/environments/default.cfg".into(),
+            detail: "No default environment file saved yet.".into(),
+            advice: "Choose Aroma and press Y in EnvironmentLoader to set it as default.".into(),
+            observed_sha256: None,
+        },
+    });
+
+    // 4. OpenPak Wii U Patcher app (.wuhb)
+    let patcher = root.join(WIIU_PATCHER_WUHB);
+    checks.push(if let Ok(bytes) = fs::read(&patcher) {
+        let sha = sha256_hex(&bytes);
+        if sha.eq_ignore_ascii_case(&rules.patcher_wuhb_sha256) {
+            SdCheck {
+                id: "wiiu.patcher".into(),
+                level: CheckLevel::Ok,
+                label: "OpenPak Wii U Patcher".into(),
+                path: format!("/{WIIU_PATCHER_WUHB}"),
+                detail: format!("Verified {}.", rules.patcher_label),
+                advice: "Launch it from the Wii U Menu to switch between OpenPak and Nintendo."
+                    .into(),
+                observed_sha256: Some(sha),
+            }
+        } else {
+            SdCheck {
+                id: "wiiu.patcher".into(),
+                level: CheckLevel::Review,
+                label: "OpenPak Wii U Patcher".into(),
+                path: format!("/{WIIU_PATCHER_WUHB}"),
+                detail: "An older or modified OpenPak Wii U Patcher build is on the SD card."
+                    .into(),
+                advice: format!("Use Prepare SD to update to {}.", rules.patcher_label),
+                observed_sha256: Some(sha),
+            }
         }
     } else {
         SdCheck {
             id: "wiiu.patcher".into(),
             level: CheckLevel::Info,
             label: "OpenPak Wii U Patcher".into(),
-            path: "/wiiu/apps/OpenPak-Wii-U-Patcher.wuhb".into(),
+            path: format!("/{WIIU_PATCHER_WUHB}"),
             detail: "OpenPak Wii U Patcher is not staged yet.".into(),
-            advice: "Use Prepare SD to copy OpenPak-Wii-U-Patcher.wuhb cleanly.".into(),
+            advice: "Use Prepare SD to copy OpenPak-Wii-U-Patcher.wuhb into /wiiu/apps/.".into(),
             observed_sha256: None,
         }
     });
 
-    let competing_inkay = root.join("wiiu/environments/aroma/plugins/Inkay.wps");
-    if competing_inkay.is_file() {
+    // 5 & 6. OpenPak Inkay module (.wms) and plugin (.wps) + Backup.cpp ownership checks
+    let mod_check = inspect_wiiu_managed_file(
+        root,
+        "wiiu.module",
+        "OpenPak Wii U module",
+        WIIU_MODULE_WMS,
+        "module",
+        &rules.module_wms_sha256,
+    );
+    let plug_check = inspect_wiiu_managed_file(
+        root,
+        "wiiu.plugin",
+        "OpenPak Wii U plugin",
+        WIIU_PLUGIN_WPS,
+        "plugin",
+        &rules.plugin_wps_sha256,
+    );
+    let mod_exists = root.join(WIIU_MODULE_WMS).is_file();
+    let plug_exists = root.join(WIIU_PLUGIN_WPS).is_file();
+    checks.push(mod_check);
+    checks.push(plug_check);
+
+    if mod_exists != plug_exists {
         checks.push(SdCheck {
-            id: "wiiu.competing_inkay".into(),
+            id: "wiiu.partial_install".into(),
             level: CheckLevel::Review,
-            label: "Other network plugin".into(),
-            path: "/wiiu/environments/aroma/plugins/Inkay.wps".into(),
-            detail: "Another Inkay plugin is installed alongside Aroma.".into(),
-            advice: "Back it up before switching networks so plugins do not conflict.".into(),
+            label: "Partial OpenPak install".into(),
+            path: format!("/{WIIU_AROMA_DIR}"),
+            detail: if mod_exists {
+                "Inkay-openpak.wms is installed, but Inkay-openpak.wps is missing.".into()
+            } else {
+                "Inkay-openpak.wps is installed, but Inkay-openpak.wms is missing.".into()
+            },
+            advice: "Open OpenPak Wii U Patcher on your console and re-select OpenPak, or use Recover SD to return to Nintendo."
+                .into(),
             observed_sha256: None,
         });
     }
 
+    // 7. Competing Inkay / Pretendo plugin check (foreignInkay parity)
+    let foreign = find_foreign_wiiu_inkay(root);
+    if foreign.is_empty() {
+        checks.push(SdCheck {
+            id: "wiiu.foreign_inkay".into(),
+            level: CheckLevel::Ok,
+            label: "Competing network plugins".into(),
+            path: format!("/{WIIU_AROMA_DIR}"),
+            detail: "No competing Inkay module or plugin detected.".into(),
+            advice: "Only one Inkay network plugin should be loaded at a time.".into(),
+            observed_sha256: None,
+        });
+    } else {
+        let first = format!("/{}", foreign[0]);
+        checks.push(SdCheck {
+            id: "wiiu.foreign_inkay".into(),
+            level: CheckLevel::Fix,
+            label: "Competing network plugins".into(),
+            path: first,
+            detail: format!(
+                "Found competing Inkay file(s) ({}). Two Inkay builds cannot run together.",
+                foreign.join(", ")
+            ),
+            advice: "Use Recover SD to park the competing file safely into /openpak-sd-backups/."
+                .into(),
+            observed_sha256: None,
+        });
+    }
+
+    // 8. Inkay connect_to_network setting
+    if let Some(enabled) = read_wiiu_inkay_connect_flag(root) {
+        if (mod_exists || plug_exists) && !enabled {
+            checks.push(SdCheck {
+                id: "wiiu.inkay_config".into(),
+                level: CheckLevel::Review,
+                label: "Inkay network toggle".into(),
+                path: format!("/{WIIU_INKAY_CONFIG}"),
+                detail: "OpenPak files are installed, but connect_to_network is set to false."
+                    .into(),
+                advice: "Use Recover SD to enable connect_to_network, or re-select OpenPak in the patcher."
+                    .into(),
+                observed_sha256: None,
+            });
+        } else {
+            checks.push(SdCheck {
+                id: "wiiu.inkay_config".into(),
+                level: CheckLevel::Ok,
+                label: "Inkay network toggle".into(),
+                path: format!("/{WIIU_INKAY_CONFIG}"),
+                detail: if enabled {
+                    "connect_to_network is enabled.".into()
+                } else {
+                    "connect_to_network is off (Nintendo mode).".into()
+                },
+                advice: "No change needed.".into(),
+                observed_sha256: None,
+            });
+        }
+    }
+
+    // 9. Cached signed redirect list (/wiiu/openpak/redirects.json)
+    let redirects = root.join(WIIU_REDIRECTS_JSON);
+    if redirects.is_file() {
+        match fs::read_to_string(&redirects)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        {
+            Some(val) => {
+                let ver = val
+                    .get("version")
+                    .or_else(|| val.get("payload").and_then(|p| p.get("version")))
+                    .and_then(|v| v.as_i64());
+                checks.push(SdCheck {
+                    id: "wiiu.redirects".into(),
+                    level: CheckLevel::Ok,
+                    label: "Cached redirect list".into(),
+                    path: format!("/{WIIU_REDIRECTS_JSON}"),
+                    detail: match ver {
+                        Some(v) => format!("Cached signed redirect list v{v} is present."),
+                        None => "Cached redirect list JSON is readable.".into(),
+                    },
+                    advice: "The Wii U plugin refreshes this automatically when online.".into(),
+                    observed_sha256: None,
+                });
+            }
+            None => checks.push(SdCheck {
+                id: "wiiu.redirects".into(),
+                level: CheckLevel::Review,
+                label: "Cached redirect list".into(),
+                path: format!("/{WIIU_REDIRECTS_JSON}"),
+                detail: "Cached redirects.json is unreadable or corrupt.".into(),
+                advice: "Delete /wiiu/openpak/redirects.json; the plugin will fall back to its bundled list and refresh on next boot."
+                    .into(),
+                observed_sha256: None,
+            }),
+        }
+    }
+
     checks
 }
+
+fn inspect_wiiu_managed_file(
+    root: &Path,
+    id: &str,
+    label: &str,
+    rel_path: &str,
+    state_key: &str,
+    expected_sha256: &str,
+) -> SdCheck {
+    let live = root.join(rel_path);
+    let managed = root.join(format!("{WIIU_STATE_DIR}/{state_key}.managed"));
+    let previous = root.join(format!("{WIIU_STATE_DIR}/{state_key}.previous"));
+    let original = root.join(format!("{WIIU_STATE_DIR}/{state_key}.original"));
+    let absent = root.join(format!("{WIIU_STATE_DIR}/{state_key}.absent"));
+    let recorded = original.exists() || absent.exists();
+
+    let Ok(bytes) = fs::read(&live) else {
+        return SdCheck {
+            id: id.into(),
+            level: CheckLevel::Info,
+            label: label.into(),
+            path: format!("/{rel_path}"),
+            detail: "Not currently active (Nintendo selected or before first patcher run).".into(),
+            advice: "Launch OpenPak Wii U Patcher on your console and select OpenPak to activate."
+                .into(),
+            observed_sha256: None,
+        };
+    };
+
+    let sha = sha256_hex(&bytes);
+    let matches_current = sha.eq_ignore_ascii_case(expected_sha256);
+    let matches_managed = fs::read(&managed).map(|m| m == bytes).unwrap_or(false)
+        || fs::read(&previous).map(|p| p == bytes).unwrap_or(false);
+    let matches_original = fs::read(&original).map(|o| o == bytes).unwrap_or(false);
+
+    if recorded && !matches_current && !matches_managed && !matches_original {
+        return SdCheck {
+            id: id.into(),
+            level: CheckLevel::Fix,
+            label: label.into(),
+            path: format!("/{rel_path}"),
+            detail: "System file changed outside OpenPak; originals kept in /wiiu/openpak/system."
+                .into(),
+            advice: "Back up this file and use Recover SD to restore the original or return to Nintendo."
+                .into(),
+            observed_sha256: Some(sha),
+        };
+    }
+
+    if matches_current {
+        SdCheck {
+            id: id.into(),
+            level: CheckLevel::Ok,
+            label: label.into(),
+            path: format!("/{rel_path}"),
+            detail: "Matches the current OpenPak Wii U release.".into(),
+            advice: "No change needed.".into(),
+            observed_sha256: Some(sha),
+        }
+    } else if matches_managed {
+        SdCheck {
+            id: id.into(),
+            level: CheckLevel::Review,
+            label: label.into(),
+            path: format!("/{rel_path}"),
+            detail: "An older OpenPak Wii U build is currently active.".into(),
+            advice:
+                "Update OpenPak-Wii-U-Patcher.wuhb with Prepare SD, then launch it on the Wii U."
+                    .into(),
+            observed_sha256: Some(sha),
+        }
+    } else {
+        SdCheck {
+            id: id.into(),
+            level: CheckLevel::Review,
+            label: label.into(),
+            path: format!("/{rel_path}"),
+            detail: "Manually installed or older Inkay-openpak file found.".into(),
+            advice: "Update OpenPak-Wii-U-Patcher.wuhb and run it on your console to manage backups automatically."
+                .into(),
+            observed_sha256: Some(sha),
+        }
+    }
+}
+
+// --- 3DS, Wii, DS analyzers ---
 
 fn analyze_3ds(root: &Path) -> Vec<SdCheck> {
     let mut checks = Vec::new();

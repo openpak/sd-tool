@@ -4,7 +4,9 @@ use std::path::Path;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
-use crate::analyze::{find_loader_override_kip, sha256_hex};
+use crate::analyze::{
+    find_foreign_wiiu_inkay, find_loader_override_kip, read_wiiu_inkay_connect_flag, sha256_hex,
+};
 use crate::drives::{clean_attributes, scan_attributes};
 use crate::error::{Result, SdError};
 use crate::stage::{
@@ -19,6 +21,9 @@ pub enum RecoveryAction {
     RestoreHekateOriginal,
     RestoreHekateManaged,
     ParkConflictingLoaderKip { filename: String },
+    ParkForeignWiiUInkay { rel_path: String },
+    EnableWiiUInkayFlag,
+    RestoreWiiUNintendo,
     FixMacOsAttributes,
     RevertReceipt { receipt_id: String },
 }
@@ -77,6 +82,46 @@ pub fn list_recovery_options(root: &Path) -> Vec<RecoveryOption> {
             description: format!(
                 "Move /atmosphere/kips/{filename} safely into /openpak-sd-backups/ without deleting it."
             ),
+        });
+    }
+
+    // Wii U offline recovery actions
+    for rel_path in find_foreign_wiiu_inkay(root) {
+        let name = rel_path.rsplit('/').next().unwrap_or(&rel_path).to_string();
+        options.push(RecoveryOption {
+            action: RecoveryAction::ParkForeignWiiUInkay {
+                rel_path: rel_path.clone(),
+            },
+            title: format!("Park competing Wii U Inkay file ({name})"),
+            description: format!(
+                "Move /{rel_path} safely into /openpak-sd-backups/ so it does not conflict with OpenPak."
+            ),
+        });
+    }
+
+    let wiiu_mod = root.join("wiiu/environments/aroma/modules/Inkay-openpak.wms");
+    let wiiu_plug = root.join("wiiu/environments/aroma/plugins/Inkay-openpak.wps");
+    if (wiiu_mod.is_file() || wiiu_plug.is_file())
+        && read_wiiu_inkay_connect_flag(root) == Some(false)
+    {
+        options.push(RecoveryOption {
+            action: RecoveryAction::EnableWiiUInkayFlag,
+            title: "Enable Wii U Inkay connect_to_network".into(),
+            description: "Back up inkay.json and set connect_to_network to true so OpenPak activates at boot."
+                .into(),
+        });
+    }
+
+    if wiiu_mod.is_file()
+        || wiiu_plug.is_file()
+        || root.join("wiiu/openpak/system/module.original").is_file()
+        || root.join("wiiu/openpak/system/plugin.original").is_file()
+    {
+        options.push(RecoveryOption {
+            action: RecoveryAction::RestoreWiiUNintendo,
+            title: "Switch Wii U back to Nintendo (offline)".into(),
+            description: "Restore /wiiu/openpak/system originals or park OpenPak Aroma files into /openpak-sd-backups/."
+                .into(),
         });
     }
 
@@ -180,6 +225,14 @@ pub fn run_recovery(root: &Path, action: &RecoveryAction) -> Result<RecoveryResu
             })
         }
 
+        RecoveryAction::ParkForeignWiiUInkay { rel_path } => {
+            park_foreign_wiiu_inkay(root, rel_path)
+        }
+
+        RecoveryAction::EnableWiiUInkayFlag => enable_wiiu_inkay_flag(root),
+
+        RecoveryAction::RestoreWiiUNintendo => restore_wiiu_nintendo(root),
+
         RecoveryAction::FixMacOsAttributes => {
             let (removed, cleared) = clean_attributes(root)?;
             Ok(RecoveryResult {
@@ -261,5 +314,144 @@ fn revert_committed_receipt(root: &Path, receipt_id: &str) -> Result<RecoveryRes
             "Reverted {restored} file(s) from receipt {receipt_id} ({skipped_modified} user-modified file(s) kept untouched)."
         ),
         backup_path: Some(format!("/{BACKUP_ROOT_DIR}/{receipt_id}")),
+    })
+}
+
+fn park_foreign_wiiu_inkay(root: &Path, rel_path: &str) -> Result<RecoveryResult> {
+    let norm = rel_path.trim_start_matches('/').replace('\\', "/");
+    if norm.contains("..")
+        || (!norm.starts_with("wiiu/environments/aroma/modules/")
+            && !norm.starts_with("wiiu/environments/aroma/plugins/"))
+    {
+        return Err(SdError::UnsafePath(rel_path.into()));
+    }
+    let src = root.join(&norm);
+    if !src.is_file() {
+        return Err(SdError::Recovery(format!("/{norm} does not exist")));
+    }
+    let name = norm.rsplit('/').next().unwrap_or("inkay");
+    let ts = Utc::now().format("%Y%m%dT%H%M%SZ");
+    let backup_rel = format!("{BACKUP_ROOT_DIR}/recovery-{ts}/parked-wiiu/{name}");
+    let dest = root.join(&backup_rel);
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| SdError::io(parent.display().to_string(), e))?;
+    }
+    fs::rename(&src, &dest).map_err(|e| SdError::io(dest.display().to_string(), e))?;
+    Ok(RecoveryResult {
+        summary: format!("Parked competing Wii U file /{norm} safely."),
+        backup_path: Some(format!("/{backup_rel}")),
+    })
+}
+
+fn set_wiiu_inkay_flag(root: &Path, value: bool) -> Result<Option<String>> {
+    let cfg_path = root.join("wiiu/environments/aroma/plugins/config/inkay.json");
+    if !cfg_path.is_file() {
+        return Ok(None);
+    }
+    let raw = fs::read_to_string(&cfg_path)
+        .map_err(|e| SdError::io(cfg_path.display().to_string(), e))?;
+    let ts = Utc::now().format("%Y%m%dT%H%M%SZ");
+    let backup_rel = format!("{BACKUP_ROOT_DIR}/recovery-{ts}/inkay.json.bak");
+    write_bytes_durable(&root.join(&backup_rel), raw.as_bytes())?;
+
+    let updated = if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&raw) {
+        let mut changed = false;
+        if let Some(obj) = json.as_object_mut()
+            && obj.contains_key("connect_to_network")
+        {
+            obj.insert("connect_to_network".into(), serde_json::Value::Bool(value));
+            changed = true;
+        }
+        if let Some(storage) = json.get_mut("storageitems").and_then(|s| s.as_object_mut())
+            && storage.contains_key("connect_to_network")
+        {
+            storage.insert("connect_to_network".into(), serde_json::Value::Bool(value));
+            changed = true;
+        }
+        if changed {
+            serde_json::to_string_pretty(&json)
+                .map_err(|e| SdError::Recovery(format!("failed to format inkay.json: {e}")))?
+        } else {
+            raw
+        }
+    } else {
+        raw
+    };
+
+    write_bytes_durable(&cfg_path, updated.as_bytes())?;
+    Ok(Some(format!("/{backup_rel}")))
+}
+
+fn enable_wiiu_inkay_flag(root: &Path) -> Result<RecoveryResult> {
+    let backup = set_wiiu_inkay_flag(root, true)?;
+    Ok(RecoveryResult {
+        summary:
+            "Enabled connect_to_network in /wiiu/environments/aroma/plugins/config/inkay.json."
+                .into(),
+        backup_path: backup,
+    })
+}
+
+fn restore_wiiu_nintendo(root: &Path) -> Result<RecoveryResult> {
+    let ts = Utc::now().format("%Y%m%dT%H%M%SZ");
+    let backup_dir_rel = format!("{BACKUP_ROOT_DIR}/recovery-{ts}/wiiu-nintendo");
+    let items = [
+        (
+            "module",
+            "wiiu/environments/aroma/modules/Inkay-openpak.wms",
+        ),
+        (
+            "plugin",
+            "wiiu/environments/aroma/plugins/Inkay-openpak.wps",
+        ),
+    ];
+
+    let mut restored = 0usize;
+    let mut parked = 0usize;
+
+    for (key, rel_path) in items {
+        let live = root.join(rel_path);
+        let state_dir = root.join("wiiu/openpak/system");
+        let original = state_dir.join(format!("{key}.original"));
+        let absent = state_dir.join(format!("{key}.absent"));
+        let previous = state_dir.join(format!("{key}.previous"));
+
+        // Always keep a copy of the active file before modifying/removing it.
+        if live.is_file() {
+            let bytes = fs::read(&live).map_err(|e| SdError::io(live.display().to_string(), e))?;
+            let fname = rel_path.rsplit('/').next().unwrap_or(key);
+            write_bytes_durable(&root.join(&backup_dir_rel).join(fname), &bytes)?;
+        }
+
+        if original.is_file() {
+            let orig_bytes =
+                fs::read(&original).map_err(|e| SdError::io(original.display().to_string(), e))?;
+            write_bytes_durable(&live, &orig_bytes)?;
+            let _ = fs::remove_file(&original);
+            let _ = fs::remove_file(&absent);
+            let _ = fs::remove_file(&previous);
+            restored += 1;
+        } else if absent.exists() || live.is_file() {
+            if live.is_file() {
+                fs::remove_file(&live).map_err(|e| SdError::io(live.display().to_string(), e))?;
+                parked += 1;
+            }
+            let _ = fs::remove_file(&absent);
+            let _ = fs::remove_file(&previous);
+        }
+    }
+
+    // Restore connect_to_network = false if wiiu-patcher recorded config.flag-was-off.
+    let flag_marker = root.join("wiiu/openpak/system/config.flag-was-off");
+    if flag_marker.is_file() {
+        let _ = set_wiiu_inkay_flag(root, false)?;
+        let _ = fs::remove_file(&flag_marker);
+    }
+
+    Ok(RecoveryResult {
+        summary: format!(
+            "Restored Wii U SD card to Nintendo ({restored} original(s) restored, {parked} OpenPak file(s) backed up and removed)."
+        ),
+        backup_path: Some(format!("/{backup_dir_rel}")),
     })
 }
