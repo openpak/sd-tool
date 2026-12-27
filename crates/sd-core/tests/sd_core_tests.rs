@@ -306,6 +306,17 @@ fn transactional_staging_rollback_and_offline_recovery() {
         assert!(!root.join("switch/openpak/patcher.nsp").exists());
     }
 
+    // A changed target invalidates the plan before any backup or write.
+    let other = TempDir::new().unwrap();
+    assert!(apply_stage_plan(other.path(), &plan).is_err());
+    put(root, "atmosphere/package3-openpak", b"edited");
+    assert!(apply_stage_plan(root, &plan).is_err());
+    assert_eq!(
+        fs::read(root.join("atmosphere/package3-openpak")).unwrap(),
+        b"edited"
+    );
+    put(root, "atmosphere/package3-openpak", b"old-pkg");
+
     // Real commit succeeds and writes receipt.
     let receipt = apply_stage_plan(root, &plan).unwrap();
     assert_eq!(
@@ -316,6 +327,25 @@ fn transactional_staging_rollback_and_offline_recovery() {
         fs::read(root.join("switch/openpak/patcher.nsp")).unwrap(),
         nsp_bytes
     );
+
+    // A missing or corrupt original must fail before removing any new file.
+    let backup = root.join(receipt.entries[0].backup_rel_path.as_ref().unwrap());
+    let action = RecoveryAction::RevertReceipt {
+        receipt_id: receipt.receipt_id.clone(),
+    };
+    fs::remove_file(&backup).unwrap();
+    assert!(run_recovery(root, &action).is_err());
+    fs::write(&backup, b"broken").unwrap();
+    assert!(run_recovery(root, &action).is_err());
+    assert!(root.join("switch/openpak/patcher.nsp").exists());
+    let journal = root.join(sd_core::stage::JOURNAL_FILE);
+    let mut interrupted = receipt.clone();
+    interrupted.state = sd_core::JournalState::Verified;
+    fs::write(&journal, serde_json::to_vec(&interrupted).unwrap()).unwrap();
+    assert!(run_recovery(root, &RecoveryAction::RollbackInterruptedJournal).is_err());
+    assert!(journal.exists());
+    fs::remove_file(journal).unwrap();
+    fs::write(&backup, b"old-pkg").unwrap();
 
     // User manually edits openpak.ini afterwards -> revert must keep that user edit!
     put(root, "bootloader/ini/openpak.ini", b"user-custom-edit");
@@ -604,4 +634,46 @@ fn wiiu_analyzer_staging_and_offline_recovery() {
         sd_core::analyze::read_wiiu_inkay_connect_flag(root),
         Some(false)
     );
+}
+
+#[test]
+fn blank_cards_and_probe_collisions() {
+    let card = TempDir::new().unwrap();
+    let root = card.path();
+    put(root, ".openpak-sd-write-check", b"mine");
+    sd_core::drives::verify_writable_for_stage(root).unwrap();
+    assert_eq!(
+        fs::read(root.join(".openpak-sd-write-check")).unwrap(),
+        b"mine"
+    );
+    assert!(analyze_card(root, None, &Manifest::embedded().unwrap()).is_err());
+}
+
+#[test]
+fn snapshot_roundtrip_and_preflight() {
+    use sd_core::snapshot::{backup, restore};
+    let card = TempDir::new().unwrap();
+    let pc = TempDir::new().unwrap();
+    let dest = TempDir::new().unwrap();
+    put(card.path(), "switch/test", b"data");
+    fs::create_dir(card.path().join("empty")).unwrap();
+    assert!(backup(card.path(), card.path()).is_err());
+    let snapshot = backup(card.path(), pc.path()).unwrap();
+    assert_eq!(restore(&snapshot, dest.path()).unwrap(), 1);
+    assert!(dest.path().join("empty").is_dir());
+    assert_eq!(snapshot_tree(card.path()), snapshot_tree(dest.path()));
+    assert!(restore(&snapshot, dest.path()).is_err());
+    put(&snapshot, "files/switch/test", b"changed");
+    let empty = TempDir::new().unwrap();
+    assert!(restore(&snapshot, empty.path()).is_err());
+    assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshot_rejects_links() {
+    let card = TempDir::new().unwrap();
+    let pc = TempDir::new().unwrap();
+    std::os::unix::fs::symlink(pc.path(), card.path().join("link")).unwrap();
+    assert!(sd_core::snapshot::backup(card.path(), pc.path()).is_err());
 }

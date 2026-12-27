@@ -1,4 +1,3 @@
-use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -266,13 +265,9 @@ fn clear_archive_bit(_path: &Path) -> Result<bool> {
 
 /// Verify we can actually create and remove a tiny probe file before starting a write transaction.
 pub fn verify_writable_for_stage(root: &Path) -> Result<()> {
-    let probe = root.join(".openpak-sd-write-check");
-    OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&probe)
-        .map_err(|e| SdError::io(probe.display().to_string(), e))?;
-    let _ = std::fs::remove_file(&probe);
-    Ok(())
+    tempfile::Builder::new()
+        .prefix(".openpak-sd-write-check-")
+        .tempfile_in(root)
+        .and_then(|probe| probe.close())
+        .map_err(|e| SdError::io(root.display().to_string(), e))
 }

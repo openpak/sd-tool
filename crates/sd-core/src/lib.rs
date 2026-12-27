@@ -18,3 +18,4 @@ pub use stage::{
     FileChange, FileChangeKind, JournalState, PrepareOptions, StagePlan, StageReceipt,
     apply_stage_plan, build_stage_plan, fetch_artifact_bytes, verify_archive_entries,
 };
+pub mod snapshot;

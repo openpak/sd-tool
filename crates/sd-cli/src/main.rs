@@ -22,6 +22,12 @@ struct Cli {
     /// Optional path to a custom sd-manifest.json (defaults to the embedded manifest)
     #[arg(long, global = true)]
     manifest: Option<PathBuf>,
+    /// Detached signature over the exact custom manifest bytes
+    #[arg(long, global = true, requires = "manifest")]
+    signature: Option<PathBuf>,
+    /// Independently trusted 32-byte Ed25519 public key file
+    #[arg(long, global = true, requires = "manifest")]
+    trusted_key: Option<PathBuf>,
 
     /// Output JSON where supported
     #[arg(long, global = true)]
@@ -33,6 +39,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Copy a card to a new verified snapshot under an existing folder
+    Backup { path: PathBuf, parent: PathBuf },
+    /// Verify a snapshot and restore to an empty card or folder
+    Restore {
+        snapshot: PathBuf,
+        destination: PathBuf,
+    },
     /// List removable drives detected on this computer
     Drives,
 
@@ -59,7 +72,7 @@ enum Commands {
     Prepare {
         path: PathBuf,
         /// Console type (switch, wiiu, 3ds, wii, ds)
-        #[arg(long, default_value = "switch")]
+        #[arg(long)]
         console: String,
         /// Also download and stage official upstream open-source CFW files
         #[arg(long)]
@@ -67,6 +80,12 @@ enum Commands {
         /// Preview all planned changes without writing to the SD card
         #[arg(long)]
         dry_run: bool,
+        /// Read verified downloads from a folder using artifact IDs as filenames
+        #[arg(long)]
+        offline_dir: Option<PathBuf>,
+        /// Also install a specific optional component by manifest ID (repeatable)
+        #[arg(long)]
+        component: Vec<String>,
     },
 
     /// List or execute offline PC recovery actions
@@ -92,11 +111,28 @@ fn main() -> ExitCode {
     }
 }
 
-fn load_manifest(path: Option<&PathBuf>) -> sd_core::Result<Manifest> {
-    match path {
-        Some(p) => Manifest::from_file(p),
-        None => Manifest::embedded(),
-    }
+fn load_manifest(cli: &Cli) -> sd_core::Result<Manifest> {
+    let Some(path) = &cli.manifest else {
+        return Manifest::embedded();
+    };
+    let (Some(sig), Some(key)) = (&cli.signature, &cli.trusted_key) else {
+        return Err(sd_core::SdError::Signature(
+            "Custom manifests require --signature and --trusted-key".into(),
+        ));
+    };
+    let read = |p: &PathBuf| {
+        std::fs::read(p).map_err(|e| sd_core::SdError::io(p.display().to_string(), e))
+    };
+    let public_key: [u8; 32] = read(key)?.try_into().map_err(|_| {
+        sd_core::SdError::Signature("Expected a raw 32-byte trusted public key".into())
+    })?;
+    Manifest::verify_and_parse(
+        &read(path)?,
+        &read(sig)?,
+        &public_key,
+        chrono::Utc::now(),
+        true,
+    )
 }
 
 fn parse_console_arg(raw: &str) -> sd_core::Result<ConsoleKind> {
@@ -104,7 +140,22 @@ fn parse_console_arg(raw: &str) -> sd_core::Result<ConsoleKind> {
 }
 
 fn run(cli: Cli) -> sd_core::Result<ExitCode> {
+    let catalog = load_manifest(&cli)?;
     match cli.command {
+        Commands::Backup { path, parent } => {
+            println!("{}", sd_core::snapshot::backup(&path, &parent)?.display());
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Restore {
+            snapshot,
+            destination,
+        } => {
+            println!(
+                "Verified and restored {} files",
+                sd_core::snapshot::restore(&snapshot, &destination)?
+            );
+            Ok(ExitCode::SUCCESS)
+        }
         Commands::Drives => {
             let drives = list_removable_drives();
             if cli.json {
@@ -130,7 +181,7 @@ fn run(cli: Cli) -> sd_core::Result<ExitCode> {
         }
 
         Commands::Scan { path, console } => {
-            let manifest = load_manifest(cli.manifest.as_ref())?;
+            let manifest = catalog;
             let explicit = match console.as_deref() {
                 Some(c) => Some(parse_console_arg(c)?),
                 None => None,
@@ -170,7 +221,7 @@ fn run(cli: Cli) -> sd_core::Result<ExitCode> {
         }
 
         Commands::Report { path, console, out } => {
-            let manifest = load_manifest(cli.manifest.as_ref())?;
+            let manifest = catalog;
             let explicit = match console.as_deref() {
                 Some(c) => Some(parse_console_arg(c)?),
                 None => None,
@@ -196,9 +247,12 @@ fn run(cli: Cli) -> sd_core::Result<ExitCode> {
             console,
             include_upstream,
             dry_run,
+            offline_dir,
+            component,
         } => {
-            let manifest = load_manifest(cli.manifest.as_ref())?;
+            let mut manifest = catalog;
             let kind = parse_console_arg(&console)?;
+            manifest.select_components(kind, &component)?;
             let cm = manifest
                 .console(kind)
                 .ok_or_else(|| sd_core::SdError::UnsupportedConsole(console.clone()))?;
@@ -209,7 +263,15 @@ fn run(cli: Cli) -> sd_core::Result<ExitCode> {
                     continue;
                 }
                 eprintln!("Fetching and verifying {}...", artifact.label);
-                let bytes = fetch_artifact_bytes(artifact)?;
+                let bytes = if let Some(dir) = &offline_dir {
+                    if artifact.id.contains(['/', '\\', ':']) || artifact.id.starts_with('.') {
+                        return Err(sd_core::SdError::UnsafePath(artifact.id.clone()));
+                    }
+                    std::fs::read(dir.join(&artifact.id))
+                        .map_err(|e| sd_core::SdError::io(&artifact.id, e))?
+                } else {
+                    fetch_artifact_bytes(artifact)?
+                };
                 blobs.insert(artifact.id.clone(), bytes);
             }
 
@@ -238,7 +300,7 @@ fn run(cli: Cli) -> sd_core::Result<ExitCode> {
                 }
             }
 
-            if dry_run {
+            if dry_run || plan.payloads.is_empty() {
                 println!("\nDry run complete. No files were written.");
                 return Ok(ExitCode::SUCCESS);
             }

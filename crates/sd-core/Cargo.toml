@@ -19,5 +19,4 @@ ureq.workspace = true
 walkdir.workspace = true
 zip.workspace = true
 
-[dev-dependencies]
 tempfile.workspace = true

@@ -5,13 +5,13 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::analyze::{
-    find_foreign_wiiu_inkay, find_loader_override_kip, read_wiiu_inkay_connect_flag, sha256_hex,
+    find_foreign_wiiu_inkay, find_loader_override_kip, read_wiiu_inkay_connect_flag,
 };
 use crate::drives::{clean_attributes, scan_attributes};
 use crate::error::{Result, SdError};
 use crate::stage::{
-    BACKUP_ROOT_DIR, JOURNAL_FILE, JournalState, StageReceipt, rollback_journal,
-    write_bytes_durable,
+    BACKUP_ROOT_DIR, JOURNAL_FILE, JournalState, StageReceipt, checked_path, restore_entries,
+    rollback_journal, write_bytes_durable,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +53,7 @@ pub fn list_recovery_options(root: &Path) -> Vec<RecoveryOption> {
                 "Restore files from the interrupted OpenPak SD Tool journal and clean temp files."
                     .into(),
         });
+        return options;
     }
 
     if root.join("switch/openpak/system/boot.original").is_file() {
@@ -178,7 +179,7 @@ pub fn list_committed_receipts(root: &Path) -> Vec<StageReceipt> {
 pub fn run_recovery(root: &Path, action: &RecoveryAction) -> Result<RecoveryResult> {
     match action {
         RecoveryAction::RollbackInterruptedJournal => {
-            let journal_path = root.join(JOURNAL_FILE);
+            let journal_path = checked_path(root, JOURNAL_FILE)?;
             let bytes = fs::read(&journal_path)
                 .map_err(|e| SdError::io(journal_path.display().to_string(), e))?;
             let mut receipt: StageReceipt = serde_json::from_slice(&bytes)
@@ -281,33 +282,10 @@ fn revert_committed_receipt(root: &Path, receipt_id: &str) -> Result<RecoveryRes
     let receipt: StageReceipt = serde_json::from_slice(&bytes)
         .map_err(|e| SdError::Recovery(format!("invalid receipt: {e}")))?;
 
-    let mut restored = 0usize;
-    let mut skipped_modified = 0usize;
-
-    for entry in receipt.entries.iter().rev() {
-        let live = root.join(entry.sd_path.trim_start_matches('/'));
-        // Respect user edits made after staging: only revert files still matching post_sha256.
-        if live.is_file() {
-            let current =
-                fs::read(&live).map_err(|e| SdError::io(live.display().to_string(), e))?;
-            if sha256_hex(&current) != entry.post_sha256 {
-                skipped_modified += 1;
-                continue;
-            }
-        }
-        if entry.existed_before {
-            if let Some(backup_rel) = &entry.backup_rel_path {
-                let backup_src = root.join(backup_rel);
-                let orig = fs::read(&backup_src)
-                    .map_err(|e| SdError::io(backup_src.display().to_string(), e))?;
-                write_bytes_durable(&live, &orig)?;
-                restored += 1;
-            }
-        } else if live.is_file() {
-            fs::remove_file(&live).map_err(|e| SdError::io(live.display().to_string(), e))?;
-            restored += 1;
-        }
+    if receipt.receipt_id != receipt_id || receipt.state != JournalState::Committed {
+        return Err(SdError::Recovery("Receipt ID or state mismatch".into()));
     }
+    let (restored, skipped_modified) = restore_entries(root, &receipt, false)?;
 
     Ok(RecoveryResult {
         summary: format!(

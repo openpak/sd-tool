@@ -175,12 +175,19 @@ pub fn analyze_card(
     explicit_console: Option<ConsoleKind>,
     manifest: &Manifest,
 ) -> Result<AnalysisResult> {
+    if !root.is_dir() {
+        return Err(crate::SdError::UnsafePath(root.display().to_string()));
+    }
     let media = inspect_media(root);
     let (console, auto_detected) = match explicit_console {
         Some(c) => (c, false),
         None => match detect_console(root) {
             Some(c) => (c, true),
-            None => (ConsoleKind::Switch, false),
+            None => {
+                return Err(crate::SdError::UnsupportedConsole(
+                    "Choose a console for this blank or unrecognized card.".into(),
+                ));
+            }
         },
     };
 

@@ -14,3 +14,4 @@ path = "src/main.rs"
 clap.workspace = true
 sd-core = { path = "../sd-core" }
 serde_json.workspace = true
+chrono.workspace = true

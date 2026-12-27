@@ -81,6 +81,22 @@ pub struct Artifact {
 }
 
 impl Manifest {
+    pub fn select_components(&mut self, console: ConsoleKind, ids: &[String]) -> Result<()> {
+        let cm = self
+            .consoles
+            .get_mut(console.manifest_key())
+            .ok_or_else(|| SdError::UnsupportedConsole(console.to_string()))?;
+        for id in ids {
+            let item = cm
+                .artifacts
+                .iter_mut()
+                .find(|a| &a.id == id)
+                .ok_or_else(|| SdError::Manifest(format!("Unknown component {id}")))?;
+            item.required = true;
+        }
+        Ok(())
+    }
+
     /// Load the bundled manifest embedded at build time.
     pub fn embedded() -> Result<Self> {
         Self::from_json_bytes(EMBEDDED_MANIFEST_JSON.as_bytes())

@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -51,7 +51,35 @@ pub struct PlannedPayload {
 }
 
 #[derive(Debug, Clone)]
+struct Target {
+    path: PathBuf,
+    #[cfg(unix)]
+    identity: (u64, u64),
+}
+impl Target {
+    fn read(root: &Path) -> Result<Self> {
+        let path = root
+            .canonicalize()
+            .map_err(|e| SdError::io(root.display().to_string(), e))?;
+        #[cfg(unix)]
+        let identity = {
+            use std::os::unix::fs::MetadataExt;
+            let m = path
+                .metadata()
+                .map_err(|e| SdError::io(path.display().to_string(), e))?;
+            (m.dev(), m.ino())
+        };
+        Ok(Self {
+            path,
+            #[cfg(unix)]
+            identity,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct StagePlan {
+    target: Target,
     pub console: ConsoleKind,
     pub manifest_id: String,
     pub changes: Vec<FileChange>,
@@ -264,8 +292,22 @@ pub fn build_stage_plan(
         };
 
         for (sd_path, data) in items {
+            let lower = sd_path.to_ascii_lowercase();
+            if lower.starts_with("/openpak-sd-backups/")
+                || (lower.contains("/openpak/system/") && lower.ends_with(".original"))
+            {
+                return Err(SdError::UnsafePath(sd_path));
+            }
             let new_sha = sha256_hex(&data);
-            let dest = root.join(sd_path.trim_start_matches('/'));
+            let dest = checked_path(root, sd_path.trim_start_matches('/'))?;
+            if changes
+                .iter()
+                .any(|c| c.sd_path.eq_ignore_ascii_case(&sd_path))
+            {
+                return Err(SdError::Transaction(format!(
+                    "Duplicate file in preview: {sd_path}"
+                )));
+            }
             let (kind, prev_sha) = if dest.is_file() {
                 let old =
                     fs::read(&dest).map_err(|e| SdError::io(dest.display().to_string(), e))?;
@@ -301,6 +343,7 @@ pub fn build_stage_plan(
     }
 
     Ok(StagePlan {
+        target: Target::read(root)?,
         console: options.console,
         manifest_id: manifest.manifest_id.clone(),
         changes,
@@ -319,7 +362,32 @@ pub fn apply_stage_plan_with_fault(
     plan: &StagePlan,
     fail_point: Option<FailPoint>,
 ) -> Result<StageReceipt> {
-    if root.join(JOURNAL_FILE).exists() {
+    let current = Target::read(root)?;
+    #[cfg(unix)]
+    let replaced = current.identity != plan.target.identity;
+    #[cfg(not(unix))]
+    let replaced = false;
+    if replaced || current.path != plan.target.path {
+        return Err(SdError::Transaction("Card changed. Preview again.".into()));
+    }
+    let mut backup_size = 0u64;
+    for change in &plan.changes {
+        let path = checked_path(root, change.sd_path.trim_start_matches('/'))?;
+        if change.kind == FileChangeKind::Update {
+            backup_size = backup_size.saturating_add(
+                path.metadata()
+                    .map_err(|e| SdError::io(&change.sd_path, e))?
+                    .len(),
+            );
+        }
+        if digest_if_present(&path)? != change.previous_sha256 {
+            return Err(SdError::Transaction(format!(
+                "{} changed. Preview again.",
+                change.sd_path
+            )));
+        }
+    }
+    if checked_path(root, JOURNAL_FILE)?.exists() {
         return Err(SdError::Transaction(
             "an interrupted journal already exists; run recovery first".into(),
         ));
@@ -327,12 +395,12 @@ pub fn apply_stage_plan_with_fault(
 
     verify_writable_for_stage(root)?;
 
-    // Check free space: 2x write size (backup + staged copy) + margin.
+    // Check free space: original files + staged copy + margin.
     let media = inspect_media(root);
     if let Some(avail) = media.available_bytes {
         let needed = plan
             .total_write_bytes
-            .saturating_mul(2)
+            .saturating_add(backup_size)
             .saturating_add(SPACE_MARGIN_BYTES);
         if avail < needed {
             return Err(SdError::InsufficientSpace {
@@ -343,10 +411,12 @@ pub fn apply_stage_plan_with_fault(
     }
 
     let now = Utc::now();
-    let receipt_id = format!("{}", now.format("%Y%m%dT%H%M%SZ"));
+    let receipt_id = format!("{}", now.format("%Y%m%dT%H%M%S%fZ"));
     let backup_dir = root.join(BACKUP_ROOT_DIR).join(&receipt_id);
     let stage_dir = backup_dir.join(".staging");
-    fs::create_dir_all(&stage_dir).map_err(|e| SdError::io(stage_dir.display().to_string(), e))?;
+    fs::create_dir_all(root.join(BACKUP_ROOT_DIR)).map_err(|e| SdError::io(BACKUP_ROOT_DIR, e))?;
+    fs::create_dir(&backup_dir).map_err(|e| SdError::io(backup_dir.display().to_string(), e))?;
+    fs::create_dir(&stage_dir).map_err(|e| SdError::io(stage_dir.display().to_string(), e))?;
 
     let mut receipt = StageReceipt {
         receipt_id: receipt_id.clone(),
@@ -358,7 +428,17 @@ pub fn apply_stage_plan_with_fault(
     };
 
     let journal_path = root.join(JOURNAL_FILE);
-    write_json_atomic(&journal_path, &receipt)?;
+    let mut initial =
+        tempfile::NamedTempFile::new_in(&backup_dir).map_err(|e| SdError::io(JOURNAL_FILE, e))?;
+    serde_json::to_writer(&mut initial, &receipt)
+        .map_err(|e| SdError::Transaction(e.to_string()))?;
+    initial
+        .as_file()
+        .sync_all()
+        .map_err(|e| SdError::io(JOURNAL_FILE, e))?;
+    initial
+        .persist_noclobber(&journal_path)
+        .map_err(|e| SdError::io(JOURNAL_FILE, e.error))?;
 
     // Step 1: Back up any existing files that will be overwritten.
     for payload in &plan.payloads {
@@ -371,6 +451,11 @@ pub fn apply_stage_plan_with_fault(
             let backup_rel = format!("{BACKUP_ROOT_DIR}/{receipt_id}/files/{rel}");
             let backup_dest = root.join(&backup_rel);
             write_bytes_durable(&backup_dest, &existing)?;
+            if digest_if_present(&backup_dest)?.as_ref() != Some(&pre_sha) {
+                return Err(SdError::Transaction(format!(
+                    "Backup verification failed for {rel}"
+                )));
+            }
             receipt.entries.push(ReceiptEntry {
                 sd_path: payload.sd_path.clone(),
                 existed_before: true,
@@ -442,12 +527,17 @@ pub fn apply_stage_plan_with_fault(
         }
         let rel = payload.sd_path.trim_start_matches('/');
         let staged = stage_dir.join(rel);
-        let live_path = root.join(rel);
+        let live_path = checked_path(root, rel)?;
+        if digest_if_present(&live_path)? != receipt.entries[idx].pre_sha256 {
+            return Err(SdError::Transaction(format!(
+                "{rel} changed during staging. Review the interrupted write."
+            )));
+        }
         if let Some(parent) = live_path.parent() {
             fs::create_dir_all(parent).map_err(|e| SdError::io(parent.display().to_string(), e))?;
         }
         if let Err(e) = fs::rename(&staged, &live_path) {
-            let _ = rollback_journal(root, &mut receipt);
+            rollback_journal(root, &mut receipt)?;
             return Err(SdError::io(live_path.display().to_string(), e));
         }
         clear_archive_bit_if_needed(&live_path);
@@ -458,41 +548,120 @@ pub fn apply_stage_plan_with_fault(
     let receipt_path = backup_dir.join("receipt.json");
     write_json_atomic(&receipt_path, &receipt)?;
     let _ = fs::remove_dir_all(&stage_dir);
-    let _ = fs::remove_file(&journal_path);
+    fs::remove_file(&journal_path).map_err(|e| SdError::io(JOURNAL_FILE, e))?;
 
     Ok(receipt)
 }
 
 /// Deterministically roll back an in-progress journal to its pre-transaction state.
 pub fn rollback_journal(root: &Path, receipt: &mut StageReceipt) -> Result<()> {
-    let journal_path = root.join(JOURNAL_FILE);
-    receipt.state = JournalState::RollbackPending;
-    let _ = write_json_atomic(&journal_path, receipt);
+    let journal_path = checked_path(root, JOURNAL_FILE)?;
+    let stage = checked_path(
+        root,
+        &format!("{BACKUP_ROOT_DIR}/{}/.staging", receipt.receipt_id),
+    )?;
+    restore_entries(root, receipt, true)?;
+    if stage.is_dir() {
+        fs::remove_dir_all(&stage).map_err(|e| SdError::io(stage.display().to_string(), e))?;
+    }
+    fs::remove_file(journal_path).map_err(|e| SdError::io(JOURNAL_FILE, e))?;
+    receipt.state = JournalState::Restored;
+    Ok(())
+}
 
-    for entry in receipt.entries.iter().rev() {
-        let live_path = root.join(entry.sd_path.trim_start_matches('/'));
-        if entry.existed_before {
-            if let Some(backup_rel) = &entry.backup_rel_path {
-                let backup_src = root.join(backup_rel);
-                if backup_src.is_file() {
-                    let bytes = fs::read(&backup_src)
-                        .map_err(|e| SdError::io(backup_src.display().to_string(), e))?;
-                    write_bytes_durable(&live_path, &bytes)?;
-                }
-            }
-        } else if live_path.is_file() {
-            let _ = fs::remove_file(&live_path);
+pub(crate) fn checked_path(root: &Path, rel: &str) -> Result<PathBuf> {
+    if rel.is_empty() || rel.contains(['\\', ':']) || normalize_safe_rel_path(rel)? != rel {
+        return Err(SdError::UnsafePath(rel.into()));
+    }
+    let mut path = root.to_owned();
+    for part in rel.split('/') {
+        if part.ends_with([' ', '.']) {
+            return Err(SdError::UnsafePath(rel.into()));
+        }
+        path.push(part);
+        match path.symlink_metadata() {
+            Ok(m) if m.is_symlink() => return Err(SdError::UnsafePath(rel.into())),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(SdError::io(rel, e)),
+            _ => {}
         }
     }
+    Ok(path)
+}
 
-    let stage_dir = root
-        .join(BACKUP_ROOT_DIR)
-        .join(&receipt.receipt_id)
-        .join(".staging");
-    let _ = fs::remove_dir_all(&stage_dir);
-    receipt.state = JournalState::Restored;
-    let _ = fs::remove_file(&journal_path);
-    Ok(())
+fn digest_if_present(path: &Path) -> Result<Option<String>> {
+    match fs::read(path) {
+        Ok(b) => Ok(Some(sha256_hex(&b))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(SdError::io(path.display().to_string(), e)),
+    }
+}
+
+// Validate every original before changing the first live file.
+pub(crate) fn restore_entries(
+    root: &Path,
+    receipt: &StageReceipt,
+    interrupted: bool,
+) -> Result<(usize, usize)> {
+    let id = &receipt.receipt_id;
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(SdError::UnsafePath(id.clone()));
+    }
+    let mut operations = Vec::new();
+    let mut skipped = 0;
+    for entry in receipt.entries.iter().rev() {
+        let rel = entry
+            .sd_path
+            .strip_prefix('/')
+            .ok_or_else(|| SdError::UnsafePath(entry.sd_path.clone()))?;
+        let live = checked_path(root, rel)?;
+        let backup = if entry.existed_before {
+            let expected = format!("{BACKUP_ROOT_DIR}/{id}/files/{rel}");
+            if entry.backup_rel_path.as_ref() != Some(&expected) {
+                return Err(SdError::UnsafePath(expected));
+            }
+            let src = checked_path(root, &expected)?;
+            if entry.pre_sha256.is_none() || digest_if_present(&src)? != entry.pre_sha256 {
+                return Err(SdError::Recovery(format!(
+                    "Missing or damaged backup for {rel}"
+                )));
+            }
+            Some(src)
+        } else {
+            None
+        };
+        let current = digest_if_present(&live)?;
+        if current == entry.pre_sha256 {
+            continue;
+        }
+        if current.as_ref() != Some(&entry.post_sha256) {
+            if interrupted {
+                return Err(SdError::Recovery(format!(
+                    "{rel} changed since setup. Keep the journal and review this file."
+                )));
+            }
+            skipped += 1;
+            continue;
+        }
+        operations.push((live, backup, entry));
+    }
+    for (live, backup, entry) in &operations {
+        if let Some(src) = backup {
+            let data = fs::read(src).map_err(|e| SdError::io(src.display().to_string(), e))?;
+            if Some(sha256_hex(&data)) != entry.pre_sha256 {
+                return Err(SdError::Recovery("Backup changed during recovery".into()));
+            }
+            write_bytes_durable(live, &data)?;
+        } else {
+            fs::remove_file(live).map_err(|e| SdError::io(live.display().to_string(), e))?;
+        }
+        if digest_if_present(live)? != entry.pre_sha256 {
+            return Err(SdError::Recovery(format!(
+                "Could not verify {}",
+                entry.sd_path
+            )));
+        }
+    }
+    Ok((operations.len(), skipped))
 }
 
 pub fn normalize_safe_rel_path(raw: &str) -> Result<String> {
@@ -531,15 +700,12 @@ pub(crate) fn write_bytes_durable(dest: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| SdError::io(parent.display().to_string(), e))?;
     }
-    let tmp = temp_sibling(dest);
-    {
-        let mut f = File::create(&tmp).map_err(|e| SdError::io(tmp.display().to_string(), e))?;
-        f.write_all(bytes)
-            .map_err(|e| SdError::io(tmp.display().to_string(), e))?;
-        f.sync_all()
-            .map_err(|e| SdError::io(tmp.display().to_string(), e))?;
-    }
-    fs::rename(&tmp, dest).map_err(|e| SdError::io(dest.display().to_string(), e))?;
+    let io = |e| SdError::io(dest.display().to_string(), e);
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(Path::new("."))).map_err(io)?;
+    tmp.write_all(bytes).map_err(io)?;
+    tmp.as_file().sync_all().map_err(io)?;
+    tmp.persist(dest).map_err(|e| io(e.error))?;
     Ok(())
 }
 
@@ -547,12 +713,4 @@ pub(crate) fn write_json_atomic<T: Serialize>(dest: &Path, value: &T) -> Result<
     let bytes = serde_json::to_vec_pretty(value)
         .map_err(|e| SdError::Transaction(format!("failed to serialize receipt: {e}")))?;
     write_bytes_durable(dest, &bytes)
-}
-
-fn temp_sibling(dest: &Path) -> PathBuf {
-    let name = dest
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "tmp".into());
-    dest.with_file_name(format!(".{name}.openpak-tmp"))
 }

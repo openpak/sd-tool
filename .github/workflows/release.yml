@@ -172,6 +172,12 @@ jobs:
 
           Standalone native Rust utility (\`openpak-sd-gui\` and \`openpak-sd\` CLI) for analyzing, preparing, and recovering console SD cards on Windows, macOS, and Linux (x86_64 & ARM64).
 
+          ### Card setup and migration
+          - Choose individual components, preview file changes and confirm the destination before applying.
+          - Back up mounted files to your computer and verify them before restoring to an empty card. Hidden partitions and filesystem attributes are excluded. Keep the original card until the replacement works.
+          - The CLI requires an explicit console for preparation and a trusted key and signature for custom catalogs.
+          - [Player guide](https://docs.openpak.org/players/setup/sd-tool/)
+
           ### Supported in this alpha
           - **Nintendo Switch:** Full read-only SD analysis (parity with Switch Patcher SD Inspector), FAT32/exFAT & macOS attribute checks, transactional staging of verified OpenPak Switch Patcher releases + optional official Atmosphère / Hekate, offline PC recovery, and redacted support reports.
           - **Wii U:** Full read-only SD analysis (EnvironmentLoader, Aroma core modules, \`default.cfg\`, \`OpenPak-Wii-U-Patcher.wuhb\`, \`Inkay-openpak.{wms,wps}\` backup ownership, competing Pretendo/Inkay detection, \`inkay.json\`, cached \`redirects.json\`), transactional staging + optional official EnvironmentLoader & Aroma, and offline PC recovery.

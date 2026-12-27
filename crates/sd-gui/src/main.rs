@@ -9,8 +9,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use iced::widget::{
-    Column, Row, button, checkbox, column, container, horizontal_space, pick_list, row, scrollable,
-    text,
+    Column, button, checkbox, column, container, horizontal_space, pick_list, row, scrollable, text,
 };
 use iced::{Alignment, Element, Length, Task, Theme, clipboard};
 use sd_core::analyze::{AnalysisResult, CheckLevel, ConsoleKind, analyze_card};
@@ -25,13 +24,31 @@ use sd_core::stage::{
 
 pub fn main() -> iced::Result {
     iced::application("OpenPak SD Tool", App::update, App::view)
+        .subscription(|_| {
+            iced::Subscription::batch([
+                iced::event::listen_with(|event, _, _| {
+                    matches!(
+                        event,
+                        iced::Event::Window(iced::window::Event::FileDropped(_))
+                    )
+                    .then_some(Message::Dropped(event))
+                }),
+                iced::time::every(std::time::Duration::from_secs(4)).map(|_| Message::PollDrives),
+            ])
+        })
         .theme(App::theme)
-        .window_size((980.0, 700.0))
+        .window(iced::window::Settings {
+            size: iced::Size::new(980., 700.),
+            min_size: Some(iced::Size::new(600., 560.)),
+            ..Default::default()
+        })
         .run_with(App::new)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
+    Home,
+    Backup,
     Analyze,
     Prepare,
     Recover,
@@ -92,7 +109,7 @@ struct App {
     analysis: Option<AnalysisResult>,
     recovery_options: Vec<RecoveryOption>,
     show_technical: bool,
-    include_upstream: bool,
+    components: Vec<String>,
     busy: bool,
     status_banner: Option<(bool, String)>,
     safe_to_eject: bool,
@@ -104,6 +121,7 @@ enum Message {
     ToggleTheme,
     SelectTab(Tab),
     RefreshDrives,
+    PollDrives,
     SelectDrive(PathBuf),
     PickFolder,
     FolderPicked(Option<PathBuf>),
@@ -112,7 +130,11 @@ enum Message {
     ToggleTechnical(bool),
     CopyReport,
     SaveReport,
-    ToggleUpstream(bool),
+    Component(String, bool),
+    Snapshot(bool),
+    SnapshotDone(Result<String, String>),
+    ScanDone(Result<AnalysisResult, String>, Vec<RecoveryOption>),
+    Dropped(iced::Event),
     BuildPlan,
     PlanBuilt(Result<StagePlan, String>),
     ApplyPlan,
@@ -126,8 +148,8 @@ impl App {
         let manifest = Manifest::embedded().expect("embedded manifest must be valid");
         let drives = list_removable_drives();
         let app = Self {
-            dark_mode: true,
-            tab: Tab::Analyze,
+            dark_mode: Theme::default() == Theme::Dark,
+            tab: Tab::Home,
             manifest,
             drives,
             selected_path: None,
@@ -135,7 +157,7 @@ impl App {
             analysis: None,
             recovery_options: Vec::new(),
             show_technical: false,
-            include_upstream: false,
+            components: vec![],
             busy: false,
             status_banner: None,
             safe_to_eject: false,
@@ -148,33 +170,114 @@ impl App {
         theme::iced_theme(self.dark_mode)
     }
 
-    fn run_local_scan(&mut self) {
+    fn run_local_scan(&mut self) -> Task<Message> {
         self.staged_plan = None;
+        self.analysis = None;
+        self.recovery_options.clear();
         let Some(path) = self.selected_path.clone() else {
-            self.analysis = None;
-            self.recovery_options.clear();
-            return;
+            return Task::none();
         };
-        match analyze_card(&path, self.console_choice.to_explicit(), &self.manifest) {
-            Ok(res) => {
-                self.recovery_options = list_recovery_options(&path);
-                self.analysis = Some(res);
-            }
-            Err(e) => {
-                self.status_banner = Some((true, format!("Scan failed: {e}")));
-            }
-        }
+        self.busy = true;
+        let manifest = self.manifest.clone();
+        let console = self.console_choice.to_explicit();
+        Task::perform(
+            async move {
+                (
+                    analyze_card(&path, console, &manifest).map_err(|e| e.to_string()),
+                    list_recovery_options(&path),
+                )
+            },
+            |(result, options)| Message::ScanDone(result, options),
+        )
     }
-
-    fn target_console_for_prepare(&self) -> ConsoleKind {
+    fn target_console_for_prepare(&self) -> Option<ConsoleKind> {
         self.console_choice
             .to_explicit()
             .or_else(|| self.analysis.as_ref().map(|a| a.console))
-            .unwrap_or(ConsoleKind::Switch)
     }
-
     fn update(&mut self, message: Message) -> Task<Message> {
+        if self.busy
+            && !matches!(
+                message,
+                Message::ScanDone(..)
+                    | Message::PlanBuilt(_)
+                    | Message::PlanApplied(_)
+                    | Message::RecoveryDone(_)
+                    | Message::SnapshotDone(_)
+                    | Message::ToggleTheme
+            )
+        {
+            return Task::none();
+        }
         match message {
+            Message::Dropped(iced::Event::Window(iced::window::Event::FileDropped(path)))
+                if path.is_dir() =>
+            {
+                self.update(Message::SelectDrive(path))
+            }
+            Message::Dropped(_) => Task::none(),
+            Message::ScanDone(result, opts) => {
+                self.busy = false;
+                self.recovery_options = opts;
+                match result {
+                    Ok(analysis) => self.analysis = Some(analysis),
+                    Err(err) if self.status_banner.is_none() => {
+                        self.status_banner = Some((true, err))
+                    }
+                    _ => {}
+                }
+                Task::none()
+            }
+            Message::Snapshot(restore) => {
+                let Some(root) = self.selected_path.clone() else {
+                    return Task::none();
+                };
+                let Some(folder) = rfd::FileDialog::new()
+                    .set_title(if restore {
+                        "Choose a verified OpenPak backup"
+                    } else {
+                        "Choose a backup location on your computer"
+                    })
+                    .pick_folder()
+                else {
+                    return Task::none();
+                };
+                if restore
+                    && !confirm(
+                        "Restore to the selected empty folder?",
+                        &root.display().to_string(),
+                    )
+                {
+                    return Task::none();
+                }
+                self.busy = true;
+                self.safe_to_eject = false;
+                self.status_banner = Some((
+                    false,
+                    "Checking and copying files. Keep the card connected.".into(),
+                ));
+                Task::perform(
+                    async move {
+                        if restore {
+                            sd_core::snapshot::restore(&folder, &root)
+                                .map(|n| format!("Restored and verified {n} files."))
+                        } else {
+                            sd_core::snapshot::backup(&root, &folder)
+                                .map(|p| format!("Verified backup saved in {}", p.display()))
+                        }
+                        .map_err(|e| e.to_string())
+                    },
+                    Message::SnapshotDone,
+                )
+            }
+            Message::SnapshotDone(result) => {
+                self.busy = false;
+                self.status_banner = Some(match result {
+                    Ok(msg) => (false, msg),
+                    Err(e) => (true, e),
+                });
+                self.run_local_scan()
+            }
             Message::ToggleTheme => {
                 self.dark_mode = !self.dark_mode;
                 Task::none()
@@ -183,8 +286,31 @@ impl App {
                 self.tab = tab;
                 Task::none()
             }
-            Message::RefreshDrives => {
-                self.drives = list_removable_drives();
+            Message::PollDrives | Message::RefreshDrives => {
+                let previous = self
+                    .selected_path
+                    .as_ref()
+                    .and_then(|path| self.drives.iter().find(|d| &d.mount_point == path));
+                let next = list_removable_drives();
+                if let Some(old) = previous
+                    && !next.iter().any(|d| {
+                        d.mount_point == old.mount_point
+                            && d.name == old.name
+                            && d.total_bytes == old.total_bytes
+                    })
+                {
+                    self.selected_path = None;
+                    self.analysis = None;
+                    self.staged_plan = None;
+                    self.recovery_options.clear();
+                    self.components.clear();
+                    self.status_banner =
+                        Some((true, "Card disconnected. Select a card to continue.".into()));
+                }
+                self.drives = next;
+                if matches!(message, Message::PollDrives) || self.selected_path.is_none() {
+                    return Task::none();
+                }
                 self.status_banner = Some((
                     false,
                     format!("Found {} removable drive(s).", self.drives.len()),
@@ -192,11 +318,12 @@ impl App {
                 Task::none()
             }
             Message::SelectDrive(path) => {
+                self.components.clear();
+                self.console_choice = ConsoleChoice::Auto;
                 self.selected_path = Some(path);
                 self.safe_to_eject = false;
                 self.status_banner = None;
-                self.run_local_scan();
-                Task::none()
+                self.run_local_scan()
             }
             Message::PickFolder => Task::perform(
                 async {
@@ -207,23 +334,24 @@ impl App {
                 Message::FolderPicked,
             ),
             Message::FolderPicked(Some(path)) => {
+                self.components.clear();
+                self.console_choice = ConsoleChoice::Auto;
                 self.selected_path = Some(path);
                 self.safe_to_eject = false;
                 self.status_banner = None;
-                self.run_local_scan();
-                Task::none()
+                self.run_local_scan()
             }
             Message::FolderPicked(None) => Task::none(),
             Message::SelectConsole(choice) => {
+                self.components.clear();
+                self.status_banner = None;
                 self.console_choice = choice;
-                self.run_local_scan();
-                Task::none()
+                self.run_local_scan()
             }
             Message::RunScan => {
                 self.safe_to_eject = false;
                 self.status_banner = None;
-                self.run_local_scan();
-                Task::none()
+                self.run_local_scan()
             }
             Message::ToggleTechnical(v) => {
                 self.show_technical = v;
@@ -260,8 +388,11 @@ impl App {
                 }
                 Task::none()
             }
-            Message::ToggleUpstream(v) => {
-                self.include_upstream = v;
+            Message::Component(id, v) => {
+                self.components.retain(|i| i != &id);
+                if v {
+                    self.components.push(id);
+                }
                 self.staged_plan = None;
                 Task::none()
             }
@@ -270,9 +401,15 @@ impl App {
                     self.status_banner = Some((true, "Select an SD card or folder first.".into()));
                     return Task::none();
                 };
-                let console = self.target_console_for_prepare();
-                let manifest = self.manifest.clone();
-                let include_upstream = self.include_upstream;
+                let Some(console) = self.target_console_for_prepare() else {
+                    return Task::none();
+                };
+                let mut manifest = self.manifest.clone();
+                if let Err(e) = manifest.select_components(console, &self.components) {
+                    self.status_banner = Some((true, e.to_string()));
+                    return Task::none();
+                }
+                let include_upstream = false;
                 self.busy = true;
                 self.safe_to_eject = false;
                 self.status_banner = Some((
@@ -310,6 +447,11 @@ impl App {
                     Ok(plan) => {
                         let count = plan.payloads.len();
                         self.staged_plan = Some(plan);
+                        if count == 0 {
+                            self.status_banner =
+                                Some((false, "All selected files are up to date.".into()));
+                            return Task::none();
+                        }
                         self.status_banner = Some((
                             false,
                             format!(
@@ -326,10 +468,22 @@ impl App {
             }
             Message::ApplyPlan => {
                 let (Some(root), Some(plan)) =
-                    (self.selected_path.clone(), self.staged_plan.clone())
+                    (self.selected_path.clone(), self.staged_plan.take())
                 else {
                     return Task::none();
                 };
+                if !confirm(
+                    "Apply these changes?",
+                    &format!(
+                        "{}\n{} files will be added or replaced for {}.",
+                        root.display(),
+                        plan.payloads.len(),
+                        plan.console.display_name()
+                    ),
+                ) {
+                    self.staged_plan = Some(plan);
+                    return Task::none();
+                }
                 self.busy = true;
                 self.status_banner = Some((
                     false,
@@ -355,20 +509,30 @@ impl App {
                                 receipt.receipt_id
                             ),
                         ));
-                        self.run_local_scan();
                     }
                     Err(err) => {
-                        self.status_banner =
-                            Some((true, format!("Setup stopped and rolled back safely: {err}")));
-                        self.run_local_scan();
+                        self.status_banner = Some((
+                            true,
+                            format!("Setup stopped. Check Recover SD before retrying. {err}"),
+                        ));
                     }
                 }
-                Task::none()
+                self.run_local_scan()
             }
             Message::RunRecovery(action) => {
                 let Some(root) = self.selected_path.clone() else {
                     return Task::none();
                 };
+                let Some(opt) = self.recovery_options.iter().find(|o| o.action == action) else {
+                    return Task::none();
+                };
+                if !confirm(
+                    &opt.title,
+                    &format!("{}\n{}", root.display(), opt.description),
+                ) {
+                    return Task::none();
+                }
+                self.safe_to_eject = false;
                 self.busy = true;
                 Task::perform(
                     async move {
@@ -393,8 +557,7 @@ impl App {
                         self.status_banner = Some((true, format!("Recovery failed: {err}")));
                     }
                 }
-                self.run_local_scan();
-                Task::none()
+                self.run_local_scan()
             }
         }
     }
@@ -406,11 +569,9 @@ impl App {
         let header = row![
             column![
                 text("OpenPak SD Tool").size(22).color(c.ink),
-                text(
-                    "Analyze, prepare, and recover console SD cards safely — no raw disk formatting"
-                )
-                .size(13)
-                .color(c.muted),
+                text("Check, prepare and recover your SD card")
+                    .size(13)
+                    .color(c.muted),
             ]
             .spacing(2),
             horizontal_space(),
@@ -430,26 +591,35 @@ impl App {
         .spacing(12);
 
         // Drive selector strip
-        let mut drive_buttons: Row<'_, Message> = row![].spacing(8).align_y(Alignment::Center);
-        if self.drives.is_empty() {
-            drive_buttons = drive_buttons.push(
-                text("No removable SD card detected — insert one or pick a folder.")
-                    .size(13)
-                    .color(c.muted),
-            );
-        } else {
-            for d in &self.drives {
-                let active = self.selected_path.as_ref() == Some(&d.mount_point);
-                let label = format!("{} [{}]", d.name, d.filesystem.to_uppercase());
-                drive_buttons = drive_buttons.push(
-                    button(text(label).size(13))
-                        .style(theme::secondary_button(c, active))
-                        .padding([7, 12])
-                        .on_press(Message::SelectDrive(d.mount_point.clone())),
-                );
-            }
-        }
-
+        let labels = self
+            .drives
+            .iter()
+            .map(|d| {
+                format!(
+                    "{} · {} · {:.1}/{:.1} GiB free",
+                    d.mount_point.display(),
+                    d.filesystem.to_uppercase(),
+                    d.available_bytes as f64 / 1073741824.,
+                    d.total_bytes as f64 / 1073741824.
+                )
+            })
+            .collect::<Vec<_>>();
+        let current = self
+            .drives
+            .iter()
+            .position(|d| self.selected_path.as_ref() == Some(&d.mount_point))
+            .map(|i| labels[i].clone());
+        let paths = labels
+            .iter()
+            .cloned()
+            .zip(self.drives.iter().map(|d| d.mount_point.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let drive_buttons = pick_list(labels, current, move |label| {
+            Message::SelectDrive(paths[&label].clone())
+        })
+        .placeholder("Select a removable drive")
+        .width(Length::Fill)
+        .text_size(13);
         let target_line = match &self.selected_path {
             Some(p) => format!("Target: {}", p.display()),
             None => "Target: none selected".into(),
@@ -459,7 +629,6 @@ impl App {
             column![
                 row![
                     drive_buttons,
-                    horizontal_space(),
                     button(text("Refresh").size(13))
                         .style(theme::secondary_button(c, false))
                         .padding([7, 12])
@@ -472,7 +641,10 @@ impl App {
                 .spacing(8)
                 .align_y(Alignment::Center),
                 row![
-                    text(target_line).size(12).color(c.muted),
+                    text(target_line)
+                        .width(Length::Fill)
+                        .size(12)
+                        .color(c.muted),
                     horizontal_space(),
                     text("Console:").size(12).color(c.muted),
                     pick_list(
@@ -493,17 +665,23 @@ impl App {
 
         // Navigation tabs
         let nav = row![
-            button(text("Analyze SD").size(14))
+            button("Home")
+                .style(theme::secondary_button(c, self.tab == Tab::Home))
+                .on_press(Message::SelectTab(Tab::Home)),
+            button("Backups")
+                .style(theme::secondary_button(c, self.tab == Tab::Backup))
+                .on_press(Message::SelectTab(Tab::Backup)),
+            button(text("Check").size(14))
                 .style(theme::secondary_button(c, self.tab == Tab::Analyze))
-                .padding([9, 16])
+                .padding([8, 10])
                 .on_press(Message::SelectTab(Tab::Analyze)),
-            button(text("Prepare / Update SD").size(14))
+            button(text("Prepare").size(14))
                 .style(theme::secondary_button(c, self.tab == Tab::Prepare))
-                .padding([9, 16])
+                .padding([8, 10])
                 .on_press(Message::SelectTab(Tab::Prepare)),
-            button(text("Recover SD").size(14))
+            button(text("Recover SD").size(13))
                 .style(theme::secondary_button(c, self.tab == Tab::Recover))
-                .padding([9, 16])
+                .padding([8, 10])
                 .on_press(Message::SelectTab(Tab::Recover)),
             horizontal_space(),
             button(text("Rescan").size(13))
@@ -534,7 +712,27 @@ impl App {
             );
         }
 
+        if self.busy {
+            body = body.push(text("Working… Keep the card connected.").size(13));
+        }
         let content: Element<'_, Message> = match self.tab {
+            Tab::Home=>{
+                let mut choices=column![text("What would you like to do?").size(21)].spacing(10);
+                for (title,detail,tab) in [
+                    ("Prepare a new card","Choose your console above, then preview the files.",Tab::Prepare),
+                    ("Check my card","Find missing files and see how to fix them.",Tab::Analyze),
+                    ("Update components","Compare the available releases with your files.",Tab::Prepare),
+                    ("Repair my card","Recover a previous setup or resolve conflicts offline.",Tab::Recover),
+                    ("Back up or migrate","Make a verified copy on your computer or restore to an empty card.",Tab::Backup)]{
+                    choices=choices.push(button(column![text(title).size(16),text(detail).size(13)].spacing(4)).width(Length::Fill).padding(12).style(theme::secondary_button(c,false)).on_press(Message::SelectTab(tab)));
+                }
+                scrollable(choices).into()
+            }
+            Tab::Backup=>column![text("Backup and migration").size(21),
+            text("Choose the card above. A backup copies all visible files, including private data. Keep it on your computer. Hidden partitions are not copied."),
+            button("Back up to computer…").on_press_maybe(self.selected_path.is_some().then_some(Message::Snapshot(false))),
+            text("To migrate, select an empty card above, then choose your saved backup. An interrupted restore may leave partial files."),
+            button("Restore to empty card…").on_press_maybe(self.selected_path.is_some().then_some(Message::Snapshot(true)))].spacing(16).into(),
             Tab::Analyze => self.view_analyze(c),
             Tab::Prepare => self.view_prepare(c),
             Tab::Recover => self.view_recover(c),
@@ -572,7 +770,10 @@ impl App {
             container(text(format!("{} Fix", analysis.fix_count())).size(13))
                 .padding([5, 12])
                 .style(theme::pill_style(c, CheckLevel::Fix)),
-            horizontal_space(),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        let report_bar = row![
             checkbox("Technical details", self.show_technical)
                 .size(15)
                 .text_size(13)
@@ -627,47 +828,68 @@ impl App {
             );
         }
 
-        column![summary_bar, scrollable(list).height(Length::Fill)]
-            .spacing(12)
-            .height(Length::Fill)
-            .into()
+        column![
+            summary_bar,
+            report_bar,
+            scrollable(list).height(Length::Fill)
+        ]
+        .spacing(12)
+        .height(Length::Fill)
+        .into()
     }
 
     fn view_prepare(&self, c: theme::OpenPakColors) -> Element<'_, Message> {
-        let console = self.target_console_for_prepare();
+        let Some(console) = self.target_console_for_prepare() else {
+            return text("Select a card or folder and choose a console above.").into();
+        };
         let Some(cm) = self.manifest.console(console) else {
             return text("Selected console has no manifest profile.").into();
         };
 
-        let has_upstream = cm.artifacts.iter().any(|a| a.upstream);
         let mut artifact_rows: Column<'_, Message> = column![].spacing(6);
         for art in &cm.artifacts {
-            let included = art.required || (self.include_upstream && art.upstream);
-            let tag = if art.required {
-                "Included"
-            } else if included {
-                "Optional (selected)"
+            let id = art.id.clone();
+            let tag: Element<'_, Message> = if art.required {
+                text("Required").size(12).color(c.ok).into()
             } else {
-                "Optional"
+                checkbox("Include", self.components.contains(&id))
+                    .on_toggle(move |v| Message::Component(id.clone(), v))
+                    .into()
             };
+            let status = self
+                .staged_plan
+                .as_ref()
+                .map(|plan| {
+                    let mut files = plan
+                        .changes
+                        .iter()
+                        .filter(|ch| ch.artifact_id == art.id)
+                        .peekable();
+                    if files.peek().is_none() {
+                        "Not selected"
+                    } else if files.any(|ch| ch.kind != FileChangeKind::Unchanged) {
+                        "Changes available"
+                    } else {
+                        "Up to date"
+                    }
+                })
+                .unwrap_or("Preview to compare");
             artifact_rows = artifact_rows.push(
                 container(
                     row![
                         column![
                             text(&art.label).size(14).color(c.ink),
                             text(format!(
-                                "Target: {} · {:.2} MiB",
+                                "{status} · {} · {:.2} MiB",
                                 art.target,
                                 art.size as f64 / (1024.0 * 1024.0)
                             ))
                             .size(12)
                             .color(c.muted),
                         ]
-                        .spacing(2),
-                        horizontal_space(),
-                        text(tag)
-                            .size(12)
-                            .color(if included { c.ok } else { c.muted }),
+                        .spacing(2)
+                        .width(Length::Fill),
+                        tag,
                     ]
                     .align_y(Alignment::Center),
                 )
@@ -677,7 +899,7 @@ impl App {
             );
         }
 
-        let mut controls = row![
+        let controls = row![
             button(text("Preview Changes (Dry Run)").size(14))
                 .style(theme::secondary_button(c, false))
                 .padding([9, 14])
@@ -686,25 +908,18 @@ impl App {
                 ),
             button(text("Apply Setup").size(14))
                 .style(theme::primary_button(c))
-                .padding([9, 16])
+                .padding([8, 10])
                 .on_press_maybe(
-                    (!self.busy && self.staged_plan.is_some()).then_some(Message::ApplyPlan)
+                    (!self.busy
+                        && self
+                            .staged_plan
+                            .as_ref()
+                            .is_some_and(|p| !p.payloads.is_empty()))
+                    .then_some(Message::ApplyPlan)
                 ),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-
-        if has_upstream {
-            controls = controls.push(
-                checkbox(
-                    "Also download official upstream CFW files (for a fresh SD card)",
-                    self.include_upstream,
-                )
-                .size(16)
-                .text_size(13)
-                .on_toggle(Message::ToggleUpstream),
-            );
-        }
 
         let mut col = column![
             container(
@@ -755,18 +970,17 @@ impl App {
                         ))
                         .size(14)
                         .color(c.ink),
-                        scrollable(diff_list).height(Length::Fill),
+                        diff_list,
                     ]
                     .spacing(8),
                 )
                 .padding(14)
                 .width(Length::Fill)
-                .height(Length::Fill)
                 .style(theme::card_style(c)),
             );
         }
 
-        col.height(Length::Fill).into()
+        scrollable(col).into()
     }
 
     fn view_recover(&self, c: theme::OpenPakColors) -> Element<'_, Message> {
@@ -806,8 +1020,8 @@ impl App {
                             text(&opt.title).size(15).color(c.ink),
                             text(&opt.description).size(12).color(c.muted),
                         ]
-                        .spacing(4),
-                        horizontal_space(),
+                        .spacing(4)
+                        .width(Length::Fill),
                         button(text("Run Recovery").size(13))
                             .style(theme::primary_button(c))
                             .padding([8, 14])
@@ -824,4 +1038,13 @@ impl App {
 
         scrollable(list).height(Length::Fill).into()
     }
+}
+
+fn confirm(title: &str, detail: &str) -> bool {
+    rfd::MessageDialog::new()
+        .set_title(title)
+        .set_description(detail)
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show()
+        == rfd::MessageDialogResult::Yes
 }
