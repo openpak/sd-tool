@@ -161,15 +161,19 @@ pub fn verify_archive_entries(
             .by_index(i)
             .map_err(|e| SdError::Archive(format!("{}: entry {i}: {e}", artifact.id)))?;
 
+        let entry_name = entry
+            .name()
+            .map_err(|e| SdError::Archive(format!("{}: entry {i}: {e}", artifact.id)))?
+            .into_owned();
+
         if entry.is_symlink() {
             return Err(SdError::UnsafePath(format!(
                 "symlink rejected in {}: {}",
-                artifact.id,
-                entry.name()
+                artifact.id, entry_name
             )));
         }
 
-        let raw_name = entry.name().replace('\\', "/");
+        let raw_name = entry_name.replace('\\', "/");
         if raw_name.starts_with('/') || raw_name.contains('\0') {
             return Err(SdError::UnsafePath(format!(
                 "absolute or invalid path in {}: {}",
