@@ -234,6 +234,7 @@ fn transactional_staging_rollback_and_offline_recovery() {
     consoles.insert(
         "switch".to_string(),
         ConsoleManifest {
+            installed_sha256: BTreeMap::new(),
             display_name: "Nintendo Switch".into(),
             required_filesystems: vec!["fat32".into()],
             supported_firmware: vec!["23.6.0".into()],
@@ -457,6 +458,7 @@ fn wiiu_analyzer_staging_and_offline_recovery() {
     consoles.insert(
         "wiiu".to_string(),
         ConsoleManifest {
+            installed_sha256: BTreeMap::new(),
             display_name: "Wii U".into(),
             required_filesystems: vec!["fat32".into()],
             supported_firmware: vec!["5.5.5".into(), "5.5.6".into()],
@@ -676,4 +678,35 @@ fn snapshot_rejects_links() {
     let pc = TempDir::new().unwrap();
     std::os::unix::fs::symlink(pc.path(), card.path().join("link")).unwrap();
     assert!(sd_core::snapshot::backup(card.path(), pc.path()).is_err());
+}
+
+#[test]
+fn preview_profiles_distinguish_unknown_binaries_from_verified_files() {
+    let manifest = Manifest::embedded().unwrap();
+    for (console, path, id) in [
+        (
+            ConsoleKind::Wii,
+            "apps/openpak-wii-patcher/boot.dol",
+            "wii.patcher",
+        ),
+        (
+            ConsoleKind::Wii,
+            "apps/openpak-wfc-launcher/boot.dol",
+            "wii.launcher",
+        ),
+        (
+            ConsoleKind::ThreeDs,
+            "3ds/OpenPak-3DS-Patcher.3dsx",
+            "3ds.homebrew",
+        ),
+        (ConsoleKind::Ds, "OpenPak-DS-Patcher.nds", "ds.patcher"),
+    ] {
+        let card = TempDir::new().unwrap();
+        put(card.path(), path, b"different release");
+        let analysis = analyze_card(card.path(), Some(console), &manifest).unwrap();
+        assert_eq!(
+            analysis.checks.iter().find(|c| c.id == id).unwrap().level,
+            CheckLevel::Review
+        );
+    }
 }

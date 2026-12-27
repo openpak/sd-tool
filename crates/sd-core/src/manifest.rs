@@ -22,6 +22,8 @@ pub struct Manifest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConsoleManifest {
+    #[serde(default)]
+    pub installed_sha256: BTreeMap<String, String>,
     pub display_name: String,
     pub required_filesystems: Vec<String>,
     pub supported_firmware: Vec<String>,
@@ -222,7 +224,10 @@ mod tests {
             .with_timezone(&Utc);
         let parsed =
             Manifest::verify_and_parse(raw, &sig.to_bytes(), &pub_bytes, now, true).unwrap();
-        assert_eq!(parsed.manifest_id, "openpak-sd-2026-12-23");
+        assert_eq!(
+            parsed.manifest_id,
+            Manifest::embedded().unwrap().manifest_id
+        );
 
         // Hex-encoded signature also works.
         let sig_hex = format!("{}\n", hex::encode(sig.to_bytes()));

@@ -209,6 +209,37 @@ pub fn analyze_card(
         ConsoleKind::Ds => checks.extend(analyze_ds(root)),
     }
 
+    if matches!(
+        console,
+        ConsoleKind::ThreeDs | ConsoleKind::Wii | ConsoleKind::Ds
+    ) {
+        let profile = manifest
+            .console(console)
+            .ok_or_else(|| crate::SdError::UnsupportedConsole(console.to_string()))?;
+        for check in &mut checks {
+            let expected = profile.installed_sha256.get(&check.path).or_else(|| {
+                profile
+                    .artifacts
+                    .iter()
+                    .find(|art| art.target == check.path)
+                    .map(|a| &a.sha256)
+            });
+            if let Some(expected) = expected
+                && check.level == CheckLevel::Ok
+            {
+                let file = root.join(check.path.trim_start_matches('/'));
+                check.observed_sha256 = fs::read(file).ok().map(|bytes| sha256_hex(&bytes));
+                if check.observed_sha256.as_ref() != Some(expected) {
+                    check.level = CheckLevel::Review;
+                    check.detail = "The file could not be verified against this release.".into();
+                    check.advice="It may be a different version. Make a backup and preview changes before replacing it.".into();
+                } else {
+                    check.detail = "Verified against the release included in this catalog.".into();
+                }
+            }
+        }
+    }
+
     if let Some(journal_check) = check_incomplete_journal(root) {
         checks.push(journal_check);
     }
@@ -1338,35 +1369,52 @@ fn analyze_3ds(root: &Path) -> Vec<SdCheck> {
         }
     }
 
-    let cia = root.join("cias/OpenPak-3DS-Patcher.cia");
-    let dsx = root.join("3ds/OpenPak-3DS-Patcher.3dsx");
-    checks.push(if cia.is_file() || dsx.is_file() {
-        SdCheck {
-            id: "3ds.patcher".into(),
-            level: CheckLevel::Ok,
-            label: "OpenPak 3DS Patcher".into(),
-            path: if cia.is_file() {
-                "/cias/OpenPak-3DS-Patcher.cia".into()
-            } else {
-                "/3ds/OpenPak-3DS-Patcher.3dsx".into()
-            },
-            detail: "OpenPak 3DS Patcher file is staged on the SD card.".into(),
-            advice: "Install the CIA with FBI or launch the 3DSX from Homebrew Launcher.".into(),
-            observed_sha256: None,
-        }
-    } else {
-        SdCheck {
-            id: "3ds.patcher".into(),
-            level: CheckLevel::Info,
-            label: "OpenPak 3DS Patcher".into(),
-            path: "/cias/OpenPak-3DS-Patcher.cia".into(),
-            detail: "OpenPak 3DS Patcher is not staged yet.".into(),
-            advice: "Use Prepare SD to stage the patcher onto your SD card.".into(),
-            observed_sha256: None,
-        }
-    });
-
+    checks.push(profile_file(
+        root,
+        "3ds.patcher",
+        "OpenPak 3DS Patcher (CIA)",
+        "/cias/OpenPak-3DS-Patcher.cia",
+    ));
+    checks.push(profile_file(
+        root,
+        "3ds.homebrew",
+        "OpenPak 3DS Patcher (Homebrew Launcher)",
+        "/3ds/OpenPak-3DS-Patcher.3dsx",
+    ));
+    if root.join("luma/payloads/GodMode9.firm").is_file() {
+        checks.push(layout_note(
+            "3ds.godmode9",
+            "GodMode9 payload",
+            "/luma/payloads/GodMode9.firm",
+            "Optional payload found. Its version was not checked.",
+        ));
+    }
     checks
+}
+
+fn layout_note(id: &str, label: &str, path: &str, detail: &str) -> SdCheck {
+    SdCheck {
+        id: id.into(),
+        label: label.into(),
+        path: path.into(),
+        level: CheckLevel::Info,
+        detail: detail.into(),
+        advice: String::new(),
+        observed_sha256: None,
+    }
+}
+fn profile_file(root: &Path, id: &str, label: &str, path: &str) -> SdCheck {
+    let mut check = layout_note(
+        id,
+        label,
+        path,
+        "File not found. Use Prepare to review available files.",
+    );
+    if root.join(path.trim_start_matches('/')).is_file() {
+        check.level = CheckLevel::Ok;
+        check.detail = "File found. No version check available.".into();
+    }
+    check
 }
 
 fn analyze_wii(root: &Path) -> Vec<SdCheck> {
@@ -1393,68 +1441,36 @@ fn analyze_wii(root: &Path) -> Vec<SdCheck> {
         }
     }];
 
-    let has_patcher = apps.is_dir()
-        && fs::read_dir(&apps)
-            .ok()
-            .map(|rd| {
-                rd.flatten().any(|e| {
-                    e.file_name()
-                        .to_string_lossy()
-                        .to_ascii_lowercase()
-                        .contains("openpak")
-                })
-            })
-            .unwrap_or(false);
-
-    checks.push(if has_patcher {
-        SdCheck {
-            id: "wii.patcher".into(),
-            level: CheckLevel::Ok,
-            label: "OpenPak Wii Patcher".into(),
-            path: "/apps".into(),
-            detail: "OpenPak Wii Patcher folder found under /apps.".into(),
-            advice: "Launch it from the Homebrew Channel on your Wii.".into(),
-            observed_sha256: None,
-        }
-    } else {
-        SdCheck {
-            id: "wii.patcher".into(),
-            level: CheckLevel::Info,
-            label: "OpenPak Wii Patcher".into(),
-            path: "/apps".into(),
-            detail: "OpenPak Wii Patcher is not installed in /apps yet.".into(),
-            advice: "Use Prepare SD to stage OpenPak Wii Patcher.".into(),
-            observed_sha256: None,
-        }
-    });
-
+    checks.push(profile_file(
+        root,
+        "wii.patcher",
+        "OpenPak Wii Patcher",
+        "/apps/openpak-wii-patcher/boot.dol",
+    ));
+    checks.push(profile_file(
+        root,
+        "wii.launcher",
+        "OpenPak Wii Launcher",
+        "/apps/openpak-wfc-launcher/boot.dol",
+    ));
     checks
 }
 
 fn analyze_ds(root: &Path) -> Vec<SdCheck> {
-    let nds = root.join("OpenPak-DS-Patcher.nds");
-    vec![if nds.is_file() {
-        let sha = fs::read(&nds).ok().map(|b| sha256_hex(&b));
-        SdCheck {
-            id: "ds.patcher".into(),
-            level: CheckLevel::Ok,
-            label: "OpenPak DS Patcher".into(),
-            path: "/OpenPak-DS-Patcher.nds".into(),
-            detail: "OpenPak-DS-Patcher.nds found on the SD root.".into(),
-            advice: "Launch it from TWiLight Menu++ or your flashcart.".into(),
-            observed_sha256: sha,
-        }
+    let layout = if root.join("_nds/TWiLightMenu").is_dir() {
+        "TWiLight Menu++ folder found. Its version was not checked."
     } else {
-        SdCheck {
-            id: "ds.patcher".into(),
-            level: CheckLevel::Info,
-            label: "OpenPak DS Patcher".into(),
-            path: "/OpenPak-DS-Patcher.nds".into(),
-            detail: "OpenPak-DS-Patcher.nds is not staged yet.".into(),
-            advice: "Use Prepare SD to copy OpenPak-DS-Patcher.nds to the SD root.".into(),
-            observed_sha256: None,
-        }
-    }]
+        "No TWiLight Menu++ folder found. A compatible flashcart menu may also launch the patcher."
+    };
+    vec![
+        profile_file(
+            root,
+            "ds.patcher",
+            "OpenPak DS Patcher",
+            "/OpenPak-DS-Patcher.nds",
+        ),
+        layout_note("ds.menu", "DS launch options", "/_nds/TWiLightMenu", layout),
+    ]
 }
 
 // --- Switch boot_baseline & openpak_boot_build exact parity helpers ---
