@@ -421,7 +421,12 @@ fn inspect_switch_stock(root: &Path, rules: &SwitchRules) -> SdCheck {
         .find(|o| o.sha256.eq_ignore_ascii_case(&digest))
     {
         check.detail = format!("{} is still on the SD card.", old.label);
-    } else if digest.eq_ignore_ascii_case(&rules.openpak_package_sha256) {
+    } else if digest.eq_ignore_ascii_case(&rules.openpak_package_sha256)
+        || rules
+            .accepted_openpak_packages
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case(&digest))
+    {
         check.detail = "package3-openpak was copied over the stock package3 file.".into();
         check.advice = format!(
             "Never rename package3-openpak over package3. Restore {}.",
@@ -455,7 +460,12 @@ fn inspect_switch_openpak_package(root: &Path, rules: &SwitchRules) -> SdCheck {
     };
     let digest = sha256_hex(&bytes);
     check.observed_sha256 = Some(digest.clone());
-    if digest.eq_ignore_ascii_case(&rules.openpak_package_sha256) {
+    if digest.eq_ignore_ascii_case(&rules.openpak_package_sha256)
+        || rules
+            .accepted_openpak_packages
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case(&digest))
+    {
         check.level = CheckLevel::Ok;
         check.detail = "Matches the current OpenPak boot package.".into();
         check.advice = "No change needed.".into();

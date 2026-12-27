@@ -29,6 +29,7 @@ pub enum FileChangeKind {
     Add,
     Update,
     Unchanged,
+    Preserved,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +41,8 @@ pub struct FileChange {
     pub new_sha256: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -313,20 +316,27 @@ pub fn build_stage_plan(
                     "Duplicate file in preview: {sd_path}"
                 )));
             }
-            let (kind, prev_sha) = if dest.is_file() {
+            let (kind, prev_sha, note) = if dest.is_file() {
                 let old =
                     fs::read(&dest).map_err(|e| SdError::io(dest.display().to_string(), e))?;
                 let old_sha = sha256_hex(&old);
                 if old_sha == new_sha {
-                    (FileChangeKind::Unchanged, Some(old_sha))
+                    (FileChangeKind::Unchanged, Some(old_sha), None)
+                } else if artifact.upstream && lower == "/hbmenu.nro" && !is_stock_hbmenu_nro(&old)
+                {
+                    (
+                        FileChangeKind::Preserved,
+                        Some(old_sha),
+                        Some("Preserved existing custom /hbmenu.nro (such as Sphaira)".into()),
+                    )
                 } else {
-                    (FileChangeKind::Update, Some(old_sha))
+                    (FileChangeKind::Update, Some(old_sha), None)
                 }
             } else {
-                (FileChangeKind::Add, None)
+                (FileChangeKind::Add, None, None)
             };
 
-            if kind != FileChangeKind::Unchanged {
+            if matches!(kind, FileChangeKind::Add | FileChangeKind::Update) {
                 total_write_bytes = total_write_bytes.saturating_add(data.len() as u64);
                 payloads.push(PlannedPayload {
                     sd_path: sd_path.clone(),
@@ -343,6 +353,7 @@ pub fn build_stage_plan(
                 size: data.len() as u64,
                 new_sha256: new_sha,
                 previous_sha256: prev_sha,
+                note,
             });
         }
     }
@@ -714,8 +725,77 @@ pub(crate) fn write_bytes_durable(dest: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Return true only when `bytes` is a Switch NRO whose ASET/NACP metadata identifies
+/// official stock `nx-hbmenu` by `switchbrew`. Any other file (such as Sphaira or a
+/// custom Homebrew Menu replacement) returns false so upstream Atmosphère zips leave it alone.
+pub(crate) fn is_stock_hbmenu_nro(bytes: &[u8]) -> bool {
+    if bytes.len() < 0x20 || &bytes[0x10..0x14] != b"NRO0" {
+        return false;
+    }
+    let nro_size = u32::from_le_bytes(bytes[0x18..0x1c].try_into().unwrap()) as usize;
+    let Some(aset_end) = nro_size.checked_add(40) else {
+        return false;
+    };
+    if aset_end > bytes.len() || &bytes[nro_size..nro_size + 4] != b"ASET" {
+        return false;
+    }
+    let nacp_rel = u64::from_le_bytes(bytes[nro_size + 24..nro_size + 32].try_into().unwrap());
+    let nacp_size = u64::from_le_bytes(bytes[nro_size + 32..nro_size + 40].try_into().unwrap());
+    let (Ok(nacp_rel), Ok(nacp_size)) = (usize::try_from(nacp_rel), usize::try_from(nacp_size))
+    else {
+        return false;
+    };
+    if nacp_size < 0x300 {
+        return false;
+    }
+    let Some(nacp_start) = nro_size.checked_add(nacp_rel) else {
+        return false;
+    };
+    let Some(nacp_end) = nacp_start.checked_add(0x300) else {
+        return false;
+    };
+    if nacp_end > bytes.len() {
+        return false;
+    }
+    fn cstr(slice: &[u8]) -> &str {
+        let len = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+        std::str::from_utf8(&slice[..len]).unwrap_or("")
+    }
+    let title = cstr(&bytes[nacp_start..nacp_start + 0x200]);
+    let author = cstr(&bytes[nacp_start + 0x200..nacp_start + 0x300]);
+    title.eq_ignore_ascii_case("nx-hbmenu") && author.eq_ignore_ascii_case("switchbrew")
+}
+
 pub(crate) fn write_json_atomic<T: Serialize>(dest: &Path, value: &T) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(value)
         .map_err(|e| SdError::Transaction(format!("failed to serialize receipt: {e}")))?;
     write_bytes_durable(dest, &bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_nro(title: &str, author: &str) -> Vec<u8> {
+        let nro_size: usize = 0x100;
+        let nacp_rel: usize = 0x40;
+        let nacp_size: usize = 0x4000;
+        let mut buf = vec![0u8; nro_size + nacp_rel + nacp_size];
+        buf[0x10..0x14].copy_from_slice(b"NRO0");
+        buf[0x18..0x1c].copy_from_slice(&(nro_size as u32).to_le_bytes());
+        buf[nro_size..nro_size + 4].copy_from_slice(b"ASET");
+        buf[nro_size + 24..nro_size + 32].copy_from_slice(&(nacp_rel as u64).to_le_bytes());
+        buf[nro_size + 32..nro_size + 40].copy_from_slice(&(nacp_size as u64).to_le_bytes());
+        let nacp = nro_size + nacp_rel;
+        buf[nacp..nacp + title.len()].copy_from_slice(title.as_bytes());
+        buf[nacp + 0x200..nacp + 0x200 + author.len()].copy_from_slice(author.as_bytes());
+        buf
+    }
+
+    #[test]
+    fn detects_stock_hbmenu_vs_sphaira() {
+        assert!(is_stock_hbmenu_nro(&fake_nro("nx-hbmenu", "switchbrew")));
+        assert!(!is_stock_hbmenu_nro(&fake_nro("sphaira", "TotalJustice")));
+        assert!(!is_stock_hbmenu_nro(b"not an nro"));
+    }
 }

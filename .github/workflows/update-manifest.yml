@@ -1,0 +1,98 @@
+name: Update Signed Manifest
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      force_bump:
+        description: "Force bump manifest_id and re-sign even when releases are unchanged"
+        required: false
+        type: boolean
+        default: false
+  repository_dispatch:
+    types: [patcher-release]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-signed-manifest
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Refresh & publish signed sd-manifest.json
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install cryptography
+        run: python3 -m pip install --quiet cryptography
+
+      - name: Refresh and sign manifest
+        id: refresh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SD_MANIFEST_SIGNING_KEY: ${{ secrets.SD_MANIFEST_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=""
+          if [[ "${{ inputs.force_bump }}" == "true" ]]; then
+            EXTRA_ARGS="--force-bump"
+          fi
+          OUT="$(python3 scripts/update-manifest.py \
+            --manifest manifests/sd-manifest.json \
+            --sig-out sd-manifest.json.sig \
+            --sign-env SD_MANIFEST_SIGNING_KEY \
+            ${EXTRA_ARGS})"
+          echo "$OUT"
+          CHANGED="$(python3 -c 'import json,sys; print("true" if json.loads(sys.argv[1])["changed"] else "false")' "$OUT")"
+          MANIFEST_ID="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["manifest_id"])' "$OUT")"
+          echo "changed=${CHANGED}" >> "$GITHUB_OUTPUT"
+          echo "manifest_id=${MANIFEST_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify updated manifest with sd-core tests
+        if: steps.refresh.outputs.changed == 'true'
+        run: cargo test -p sd-core --locked
+
+      - name: Commit updated manifest to main
+        if: steps.refresh.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "tobagin"
+          git config user.email "tobagin@users.noreply.github.com"
+          if ! git diff --quiet manifests/sd-manifest.json; then
+            git add manifests/sd-manifest.json
+            git commit -m "manifest: update catalog to ${{ steps.refresh.outputs.manifest_id }}" \
+              -m "Docs: none - automated signed release catalog update"
+            git push origin HEAD:main
+          fi
+
+      - name: Publish signed manifest to rolling manifest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view manifest -R "${{ github.repository }}" >/dev/null 2>&1; then
+            if [[ "${{ steps.refresh.outputs.changed }}" == "true" || "${{ inputs.force_bump }}" == "true" ]]; then
+              gh release upload manifest manifests/sd-manifest.json sd-manifest.json.sig \
+                -R "${{ github.repository }}" --clobber
+              gh release edit manifest -R "${{ github.repository }}" \
+                --notes "Rolling Ed25519-signed release catalog for OpenPak SD Tool (\`${{ steps.refresh.outputs.manifest_id }}\`). Verified automatically by OpenPak SD Tool when preparing SD cards."
+            else
+              echo "No manifest changes and rolling release already exists; nothing to upload."
+            fi
+          else
+            git tag -f manifest
+            git push -f origin refs/tags/manifest
+            gh release create manifest manifests/sd-manifest.json sd-manifest.json.sig \
+              -R "${{ github.repository }}" \
+              --title "OpenPak SD Tool Signed Catalog" \
+              --notes "Rolling Ed25519-signed release catalog for OpenPak SD Tool (\`${{ steps.refresh.outputs.manifest_id }}\`). Verified automatically by OpenPak SD Tool when preparing SD cards." \
+              --latest=false
+          fi

@@ -9,7 +9,11 @@ pub mod stage;
 pub use analyze::{AnalysisResult, CheckLevel, ConsoleKind, SdCheck, analyze_card, detect_console};
 pub use drives::{AttributeSummary, DriveInfo, MediaHealth, inspect_media, list_removable_drives};
 pub use error::{Result, SdError};
-pub use manifest::{Artifact, ArtifactKind, ConsoleManifest, Manifest, SwitchRules, WiiURules};
+pub use manifest::{
+    Artifact, ArtifactKind, ConsoleManifest, DEFAULT_MANIFEST_SIG_URL, DEFAULT_MANIFEST_URL,
+    Manifest, ManifestRefresh, ManifestSource, OFFICIAL_MANIFEST_PUBLIC_KEY, SwitchRules,
+    WiiURules,
+};
 pub use recover::{
     RecoveryAction, RecoveryOption, RecoveryResult, list_recovery_options, run_recovery,
 };

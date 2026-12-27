@@ -28,6 +28,12 @@ struct Cli {
     /// Independently trusted 32-byte Ed25519 public key file
     #[arg(long, global = true, requires = "manifest")]
     trusted_key: Option<PathBuf>,
+    /// Fetch and verify the latest signed official catalog before running
+    #[arg(long, global = true, conflicts_with = "manifest")]
+    refresh_manifest: bool,
+    /// Skip automatic remote catalog refresh during online Prepare
+    #[arg(long, global = true)]
+    no_refresh: bool,
 
     /// Output JSON where supported
     #[arg(long, global = true)]
@@ -111,28 +117,47 @@ fn main() -> ExitCode {
     }
 }
 
-fn load_manifest(cli: &Cli) -> sd_core::Result<Manifest> {
-    let Some(path) = &cli.manifest else {
-        return Manifest::embedded();
-    };
-    let (Some(sig), Some(key)) = (&cli.signature, &cli.trusted_key) else {
-        return Err(sd_core::SdError::Signature(
-            "Custom manifests require --signature and --trusted-key".into(),
-        ));
-    };
-    let read = |p: &PathBuf| {
-        std::fs::read(p).map_err(|e| sd_core::SdError::io(p.display().to_string(), e))
-    };
-    let public_key: [u8; 32] = read(key)?.try_into().map_err(|_| {
-        sd_core::SdError::Signature("Expected a raw 32-byte trusted public key".into())
-    })?;
-    Manifest::verify_and_parse(
-        &read(path)?,
-        &read(sig)?,
-        &public_key,
-        chrono::Utc::now(),
-        true,
-    )
+fn load_manifest(cli: &Cli, auto_refresh: bool) -> sd_core::Result<Manifest> {
+    if let Some(path) = &cli.manifest {
+        let (Some(sig), Some(key)) = (&cli.signature, &cli.trusted_key) else {
+            return Err(sd_core::SdError::Signature(
+                "Custom manifests require --signature and --trusted-key".into(),
+            ));
+        };
+        let read = |p: &PathBuf| {
+            std::fs::read(p).map_err(|e| sd_core::SdError::io(p.display().to_string(), e))
+        };
+        let public_key: [u8; 32] = read(key)?.try_into().map_err(|_| {
+            sd_core::SdError::Signature("Expected a raw 32-byte trusted public key".into())
+        })?;
+        return Manifest::verify_and_parse(
+            &read(path)?,
+            &read(sig)?,
+            &public_key,
+            chrono::Utc::now(),
+            true,
+        );
+    }
+    if cli.refresh_manifest {
+        let refreshed = Manifest::refresh_latest()?;
+        if !cli.json {
+            eprintln!("Using signed catalog {}.", refreshed.manifest.manifest_id);
+        }
+        return Ok(refreshed.manifest);
+    }
+    if auto_refresh && !cli.no_refresh {
+        let (manifest, _source, warn) = Manifest::refresh_or_fallback();
+        if let Some(reason) = warn
+            && !cli.json
+        {
+            eprintln!(
+                "Note: could not refresh remote catalog ({reason}); using local catalog {}.",
+                manifest.manifest_id
+            );
+        }
+        return Ok(manifest);
+    }
+    Manifest::load_default()
 }
 
 fn parse_console_arg(raw: &str) -> sd_core::Result<ConsoleKind> {
@@ -140,7 +165,14 @@ fn parse_console_arg(raw: &str) -> sd_core::Result<ConsoleKind> {
 }
 
 fn run(cli: Cli) -> sd_core::Result<ExitCode> {
-    let catalog = load_manifest(&cli)?;
+    let auto_refresh = matches!(
+        &cli.command,
+        Commands::Prepare {
+            offline_dir: None,
+            ..
+        }
+    );
+    let catalog = load_manifest(&cli, auto_refresh)?;
     match cli.command {
         Commands::Backup { path, parent } => {
             println!("{}", sd_core::snapshot::backup(&path, &parent)?.display());
@@ -295,8 +327,13 @@ fn run(cli: Cli) -> sd_core::Result<ExitCode> {
                         FileChangeKind::Add => "ADD   ",
                         FileChangeKind::Update => "UPDATE",
                         FileChangeKind::Unchanged => "SAME  ",
+                        FileChangeKind::Preserved => "KEEP  ",
                     };
-                    println!("  [{tag}] {} ({} bytes)", ch.sd_path, ch.size);
+                    if let Some(note) = &ch.note {
+                        println!("  [{tag}] {} ({note})", ch.sd_path);
+                    } else {
+                        println!("  [{tag}] {} ({} bytes)", ch.sd_path, ch.size);
+                    }
                 }
             }
 

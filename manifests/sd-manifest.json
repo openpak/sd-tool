@@ -1,13 +1,20 @@
 {
   "schema_version": 1,
-  "manifest_id": "openpak-sd-2026-12-27-r2",
-  "generated_at": "2026-12-27T00:00:00Z",
-  "expires_at": "2027-06-23T00:00:00Z",
+  "manifest_id": "openpak-sd-2026-12-27-r3",
+  "generated_at": "2026-12-27T22:15:44Z",
+  "expires_at": "2027-06-25T22:15:44Z",
   "consoles": {
     "switch": {
       "display_name": "Nintendo Switch",
-      "required_filesystems": ["fat32"],
-      "supported_firmware": ["23.0.0", "23.0.1", "23.5.0", "23.6.0"],
+      "required_filesystems": [
+        "fat32"
+      ],
+      "supported_firmware": [
+        "23.0.0",
+        "23.0.1",
+        "23.5.0",
+        "23.6.0"
+      ],
       "switch_rules": {
         "package_size": 8388608,
         "stock_package_label": "Official Atmosphère 1.12.3 (5a18bc2f0)",
@@ -18,8 +25,9 @@
             "sha256": "04fe3d5f457ec25f93921a2337c94ad7918e90ca141312be6272009c22005dae"
           }
         ],
-        "openpak_package_sha256": "b6b37e475c0ea50c85322aa2dfbeb59df7b7b7634fe3424fad3fa87197565016",
+        "openpak_package_sha256": "66a6a4cd0dbaf3bd387f2c35fa925eff224c3f44670a8f9b2068b76249f02bb1",
         "outdated_openpak_packages": [
+          "b6b37e475c0ea50c85322aa2dfbeb59df7b7b7634fe3424fad3fa87197565016",
           "be2e9e11cf0ef736e5acbf9e09bf60997421710dceff085022d9968d2a2f42de",
           "600419f1eb8dbe585a585fa7e659cf6f79dcd9907c7475f5269f9993155bd12e",
           "206daf3ce38328c616163f9ffe7f3c351bcba65232432a1b84eb5265a1bcde9e",
@@ -34,32 +42,41 @@
           "f958555e23551afdfec0412fa364d990282e6c0a9fe421ebfa2a4cebaccb4e8f",
           "e008784e6960390fdee3ad27e34cc1ce91305fa161c0bf3cce5250f3d9673ae8"
         ],
-        "managed_hoc_loader_sha256": "01dbf9780f78ee99ed7f1f5cd31bc2e6b169033f645f9f4010d09a94c4d4a0da"
+        "managed_hoc_loader_sha256": "01dbf9780f78ee99ed7f1f5cd31bc2e6b169033f645f9f4010d09a94c4d4a0da",
+        "accepted_openpak_packages": [
+          "f9e5455323614579f753512044661443ba1de6645f6f667676f80b7febf3edda"
+        ]
       },
       "artifacts": [
         {
           "id": "openpak-switch-boot",
-          "label": "OpenPak Switch Patcher Boot Package (v0.5.2)",
+          "label": "OpenPak Switch Patcher Boot Package (v0.6.1)",
           "kind": "zip",
           "required": true,
           "upstream": false,
-          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.5.2/OpenPak-Switch-Patcher-Boot-v0.5.2.zip",
-          "sha256": "c75e16b121e14983ccdab6bc36411d589b38264ff147f7bf0ae707086f605f99",
-          "size": 1888935,
+          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.6.1/OpenPak-Switch-Patcher-Boot-v0.6.1.zip",
+          "sha256": "0ebf1d4a7ca7e1f057c02cc4e3c8ae1306a6fb54410f1fba25296f54b0a02424",
+          "size": 1891288,
           "target": "/",
-          "allowed_prefixes": ["atmosphere/", "bootloader/", "switch/openpak/"]
+          "allowed_prefixes": [
+            "atmosphere/",
+            "bootloader/",
+            "switch/openpak/"
+          ]
         },
         {
           "id": "openpak-switch-nsp",
-          "label": "OpenPak Switch Patcher HOME App (v0.5.2)",
+          "label": "OpenPak Switch Patcher HOME App (v0.6.1)",
           "kind": "file",
           "required": true,
           "upstream": false,
-          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.5.2/OpenPak-Switch-Patcher-v0.5.2.nsp",
-          "sha256": "db2b1832384300b9141eb6671b217ff1f2a62dd11c02e4f1f7eed776397e4483",
-          "size": 4714712,
-          "target": "/switch/openpak/OpenPak-Switch-Patcher-v0.5.2.nsp",
-          "allowed_prefixes": ["switch/openpak/"]
+          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.6.1/OpenPak-Switch-Patcher-v0.6.1.nsp",
+          "sha256": "6b553f666855a4c745aa01bcfdee98f9b2db5acfd5f1a2c35290a7b782e3cb41",
+          "size": 5615832,
+          "target": "/switch/openpak/OpenPak-Switch-Patcher-v0.6.1.nsp",
+          "allowed_prefixes": [
+            "switch/openpak/"
+          ]
         },
         {
           "id": "upstream-atmosphere",
@@ -71,7 +88,11 @@
           "sha256": "1620efbe44ac8a5544457fbfdf77f4aedb15fc24f11b8893ad0c16dc5ad52146",
           "size": 4773348,
           "target": "/",
-          "allowed_prefixes": ["atmosphere/", "hbmenu.nro", "switch/"]
+          "allowed_prefixes": [
+            "atmosphere/",
+            "hbmenu.nro",
+            "switch/"
+          ]
         },
         {
           "id": "upstream-hekate",
@@ -83,14 +104,22 @@
           "sha256": "879d539350d830c6afb4d8f6baf5a7c604dc63c162899074e38441a663a47cf7",
           "size": 896231,
           "target": "/",
-          "allowed_prefixes": ["bootloader/", "hekate_ctcaer_6.5.6.bin"]
+          "allowed_prefixes": [
+            "bootloader/",
+            "hekate_ctcaer_6.5.6.bin"
+          ]
         }
       ]
     },
     "wiiu": {
       "display_name": "Wii U",
-      "required_filesystems": ["fat32"],
-      "supported_firmware": ["5.5.5", "5.5.6"],
+      "required_filesystems": [
+        "fat32"
+      ],
+      "supported_firmware": [
+        "5.5.5",
+        "5.5.6"
+      ],
       "wiiu_rules": {
         "patcher_label": "OpenPak Wii U Patcher (v0.6.5)",
         "patcher_wuhb_sha256": "acd7b97f526639941d639b515de81c5862025c94368c46cf7b02c4b33513b35f",
@@ -108,7 +137,9 @@
           "sha256": "acd7b97f526639941d639b515de81c5862025c94368c46cf7b02c4b33513b35f",
           "size": 2842720,
           "target": "/wiiu/apps/OpenPak-Wii-U-Patcher.wuhb",
-          "allowed_prefixes": ["wiiu/apps/"]
+          "allowed_prefixes": [
+            "wiiu/apps/"
+          ]
         },
         {
           "id": "upstream-environment-loader",
@@ -120,7 +151,9 @@
           "sha256": "5c867b2b246ebf59911b870f732da5705e6af37031d63b3d8f3f62cd96176857",
           "size": 201406,
           "target": "/",
-          "allowed_prefixes": ["wiiu/"]
+          "allowed_prefixes": [
+            "wiiu/"
+          ]
         },
         {
           "id": "upstream-aroma",
@@ -132,14 +165,20 @@
           "sha256": "b60ed0fba99cb3d34735d144002effb86b2c0b9dcd5f26a4d912796645e47051",
           "size": 6595799,
           "target": "/",
-          "allowed_prefixes": ["wiiu/"]
+          "allowed_prefixes": [
+            "wiiu/"
+          ]
         }
       ]
     },
     "3ds": {
       "display_name": "Nintendo 3DS",
-      "required_filesystems": ["fat32"],
-      "supported_firmware": ["11.17"],
+      "required_filesystems": [
+        "fat32"
+      ],
+      "supported_firmware": [
+        "11.17"
+      ],
       "artifacts": [
         {
           "id": "openpak-3ds-cia",
@@ -151,7 +190,9 @@
           "sha256": "816c63efd97689bb633b6aed3466c6ac8d857267b7ca0224a56dcff653bc07e8",
           "size": 1426368,
           "target": "/cias/OpenPak-3DS-Patcher.cia",
-          "allowed_prefixes": ["cias/"]
+          "allowed_prefixes": [
+            "cias/"
+          ]
         },
         {
           "id": "openpak-3ds-3dsx",
@@ -163,22 +204,28 @@
           "sha256": "d895a844136a019a7b3727139c748a78b2c3d3bcf7d4ddd85efe40c620a1375f",
           "size": 1554052,
           "target": "/3ds/OpenPak-3DS-Patcher.3dsx",
-          "allowed_prefixes": ["3ds/"]
+          "allowed_prefixes": [
+            "3ds/"
+          ]
         }
       ]
     },
     "wii": {
       "display_name": "Wii",
       "installed_sha256": {
-        "/apps/openpak-wii-patcher/meta.xml": "df63d3a8082976a0551a0565f416ec28fdc1a1b01ae134e7b53eb3585cfaff6a",
-        "/apps/openpak-wii-patcher/icon.png": "deae491180df7f7e8c31f19b38c6460bcd98d0e6287f066872e6bb57ffab44c4",
-        "/apps/openpak-wfc-launcher/meta.xml": "c8f208ab64b3bcfab0326d2cb3ca63f27db0e032d4ce35fbb591b09b995db90a",
+        "/apps/openpak-wfc-launcher/boot.dol": "516861f6ae803a64f172a7cfeefabd79b1273eeede40873d65a97b538211e036",
         "/apps/openpak-wfc-launcher/icon.png": "f5b93e87ada92e85b5128650a2d0556edb298480b99e642031c59c360df6a115",
+        "/apps/openpak-wfc-launcher/meta.xml": "c8f208ab64b3bcfab0326d2cb3ca63f27db0e032d4ce35fbb591b09b995db90a",
         "/apps/openpak-wii-patcher/boot.dol": "a623e9e1fdbf435d3826d1873fd0ba3c815b34d988abc249bd292e13393dfde9",
-        "/apps/openpak-wfc-launcher/boot.dol": "516861f6ae803a64f172a7cfeefabd79b1273eeede40873d65a97b538211e036"
+        "/apps/openpak-wii-patcher/icon.png": "deae491180df7f7e8c31f19b38c6460bcd98d0e6287f066872e6bb57ffab44c4",
+        "/apps/openpak-wii-patcher/meta.xml": "df63d3a8082976a0551a0565f416ec28fdc1a1b01ae134e7b53eb3585cfaff6a"
       },
-      "required_filesystems": ["fat32"],
-      "supported_firmware": ["4.3"],
+      "required_filesystems": [
+        "fat32"
+      ],
+      "supported_firmware": [
+        "4.3"
+      ],
       "artifacts": [
         {
           "id": "openpak-wii-patcher",
@@ -190,14 +237,20 @@
           "sha256": "de224fda84232858b50cd79bc057a3241bcc56aa1f655c6fee61d9c47d7a478d",
           "size": 472691,
           "target": "/",
-          "allowed_prefixes": ["apps/"]
+          "allowed_prefixes": [
+            "apps/"
+          ]
         }
       ]
     },
     "ds": {
       "display_name": "Nintendo DS",
-      "required_filesystems": ["fat32"],
-      "supported_firmware": ["DS / DSi"],
+      "required_filesystems": [
+        "fat32"
+      ],
+      "supported_firmware": [
+        "DS / DSi"
+      ],
       "artifacts": [
         {
           "id": "openpak-ds-patcher",
@@ -209,7 +262,9 @@
           "sha256": "022a605f7e154c2a723a15e7451be2aa35454477ab7353b65e5f8602afddb58d",
           "size": 291840,
           "target": "/OpenPak-DS-Patcher.nds",
-          "allowed_prefixes": ["OpenPak-DS-Patcher.nds"]
+          "allowed_prefixes": [
+            "OpenPak-DS-Patcher.nds"
+          ]
         }
       ]
     }

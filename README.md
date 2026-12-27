@@ -22,7 +22,7 @@ Standalone cross-platform PC utility for analyzing, preparing, and recovering co
   - **Nintendo DS (preview)** verifies the patcher, recognizes common flashcart menus and TWiLight Menu++, and checks game backup sets directly in the root, `/roms/nds`, `/nds` and `/games` without reading games or reporting their names. Select `--console ds` explicitly on shared 3DS cards.
 
   For these three profiles, use the console patcher to undo console changes. PC recovery reverts SD Tool receipts. Hardware testing is pending.
-- **Prepare / Update SD (file-level, transactional):** Downloads verified OpenPak release files (and optionally official upstream open-source Atmosphère + Hekate for Switch, or EnvironmentLoader + Aroma for Wii U, directly from upstream GitHub releases) checked by exact byte length and SHA-256 against [`manifests/sd-manifest.json`](manifests/sd-manifest.json). Shows a dry-run diff before writing, rejects zip-slip/symlinks/prefix escapes, backs up overwritten files to `/openpak-sd-backups/<timestamp>/` with a `receipt.json`, stages and verifies read-back hashes, and retains an interrupted journal for offline recovery if rollback cannot complete.
+- **Prepare / Update SD (file-level, transactional):** Automatically fetches and verifies the latest Ed25519-signed release catalog from OpenPak's rolling `manifest` release (with anti-rollback protection and local verified caching, falling back to the embedded catalog offline), then downloads verified OpenPak release files (and optionally official upstream open-source Atmosphère + Hekate for Switch, or EnvironmentLoader + Aroma for Wii U, directly from upstream GitHub releases) checked by exact byte length and SHA-256. Preserves custom `/hbmenu.nro` launchers (such as Sphaira) untouched when staging official Atmosphère, shows a dry-run diff before writing, rejects zip-slip/symlinks/prefix escapes, backs up overwritten files to `/openpak-sd-backups/<timestamp>/` with a `receipt.json`, stages and verifies read-back hashes, and retains an interrupted journal for offline recovery if rollback cannot complete.
 - **Offline PC Recovery:** Works 100% offline to roll back interrupted transactions, restore Switch `boot.original`/`boot.managed`, park conflicting Switch Loader KIPs or competing Wii U Inkay plugins without deleting them, enable Wii U `connect_to_network`, switch a Wii U SD card back to Nintendo offline (restoring `/wiiu/openpak/system` originals and `config.flag-was-off`), clean macOS `._*` files and archive bits, or revert a previous `openpak-sd` receipt while preserving any files edited afterwards.
 - **Redacted Support Reports:** Copies or saves a clean diagnostic report (`.txt` or `.json`) stripped of local paths, host usernames, serial numbers, game lists, and saves.
 
@@ -38,7 +38,7 @@ OpenPak's wordmarks and rounded M PLUS fonts are embedded locally. See [OFL.txt]
 
 ## Guided setup and migration
 
-The native GUI follows the system theme at startup, refreshes removable drives every four seconds and accepts dropped folders. Select the card before choosing a console. Preview compares files against the bundled catalog, including any optional components selected. It does not query for newer upstream versions. A missing or unrecognized layout requires explicit console selection.
+The native GUI follows the system theme at startup, refreshes removable drives every four seconds and accepts dropped folders. Select the card before choosing a console. Scan and Recover stay 100% offline using the embedded or locally cached Ed25519-verified catalog. Clicking **Check for Latest** or **Preview Changes (Dry Run)** fetches and verifies the latest signed catalog online (falling back to the local catalog when offline), while keeping upstream CFW packages pinned to tested compatible builds. A missing or unrecognized layout requires explicit console selection.
 
 The Backups screen copies mounted files and empty directories to a new private folder with a SHA-256 index. Restore checks the entire index before writing to an empty destination. An interruption can leave partial files. Use a fresh empty destination to retry. Keep the original until the replacement boots. This is a file copy only. Hidden partitions, permissions, timestamps and archive flags are outside the snapshot format. Links are rejected. Only restore trusted personal backups. The index detects corruption and does not authenticate its author.
 
@@ -55,7 +55,8 @@ The Backups screen copies mounted files and empty directories to a new private f
 | `crates/sd-core` | Pure Rust library: drive discovery, media/attribute health, Ed25519 manifest verification, console analyzers, transactional stager/journal, offline recovery, and redacted reports |
 | `crates/sd-cli` | Headless `openpak-sd` CLI (`drives`, `scan`, `report`, `prepare`, `recover`, `fix-attributes`) |
 | `crates/sd-gui` | Native Rust desktop GUI (`openpak-sd-gui`) built with `iced` and OpenPak's light/dark jade palette |
-| `manifests/sd-manifest.json` | Canonical release asset and package hash manifest embedded for offline use |
+| `manifests/sd-manifest.json` | Canonical release asset and package hash manifest embedded for offline use (also published signed to the rolling `manifest` release by `.github/workflows/update-manifest.yml`) |
+| `scripts/update-manifest.py` | Refreshes OpenPak patcher release hashes and signs `sd-manifest.json` with Ed25519 |
 
 ## CLI usage
 
@@ -69,9 +70,11 @@ openpak-sd scan /path/to/sdcard
 # Print or save a redacted support report
 openpak-sd report /path/to/sdcard --out openpak-sd-report.txt
 
-# Preview (dry-run) or apply OpenPak Switch or Wii U files
+# Preview (dry-run) or apply OpenPak Switch or Wii U files (auto-refreshes signed catalog online)
 openpak-sd prepare /path/to/sdcard --console switch --dry-run
 openpak-sd prepare /path/to/sdcard --console wiiu --include-upstream --dry-run
+openpak-sd --refresh-manifest scan /path/to/sdcard
+openpak-sd --no-refresh prepare /path/to/sdcard --console switch --dry-run
 
 # Choose optional components individually, or use pre-downloaded artifact IDs as filenames
 openpak-sd prepare /path/to/sdcard --console 3ds --component openpak-3ds-3dsx --dry-run

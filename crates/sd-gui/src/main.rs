@@ -145,8 +145,10 @@ enum Message {
     SnapshotDone(Result<String, String>),
     ScanDone(Result<AnalysisResult, String>, Vec<RecoveryOption>),
     Dropped(iced::Event),
+    RefreshCatalog,
+    CatalogRefreshed(Result<(Manifest, bool), String>),
     BuildPlan,
-    PlanBuilt(Result<StagePlan, String>),
+    PlanBuilt(Result<(Manifest, StagePlan, Option<String>), String>),
     ApplyPlan,
     PlanApplied(Result<StageReceipt, String>),
     RunRecovery(RecoveryAction),
@@ -155,7 +157,7 @@ enum Message {
 
 impl App {
     fn new() -> (Self, Task<Message>) {
-        let manifest = Manifest::embedded().expect("embedded manifest must be valid");
+        let manifest = Manifest::load_default().expect("embedded manifest must be valid");
         let drives = list_removable_drives();
         let app = Self {
             dark_mode: Theme::default() == Theme::Dark,
@@ -210,6 +212,7 @@ impl App {
             && !matches!(
                 message,
                 Message::ScanDone(..)
+                    | Message::CatalogRefreshed(_)
                     | Message::PlanBuilt(_)
                     | Message::PlanApplied(_)
                     | Message::RecoveryDone(_)
@@ -406,6 +409,50 @@ impl App {
                 self.staged_plan = None;
                 Task::none()
             }
+            Message::RefreshCatalog => {
+                self.busy = true;
+                self.staged_plan = None;
+                self.status_banner = Some((
+                    false,
+                    "Checking for the latest signed OpenPak release catalog...".into(),
+                ));
+                Task::perform(
+                    async {
+                        Manifest::refresh_latest()
+                            .map(|r| (r.manifest, r.updated))
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::CatalogRefreshed,
+                )
+            }
+            Message::CatalogRefreshed(result) => {
+                self.busy = false;
+                match result {
+                    Ok((manifest, updated)) => {
+                        let id = manifest.manifest_id.clone();
+                        self.manifest = manifest;
+                        self.status_banner = Some((
+                            false,
+                            if updated {
+                                format!("Updated to latest signed catalog ({id}).")
+                            } else {
+                                format!("Catalog is already up to date ({id}).")
+                            },
+                        ));
+                        return self.run_local_scan();
+                    }
+                    Err(err) => {
+                        self.status_banner = Some((
+                            true,
+                            format!(
+                                "Could not refresh remote catalog (using local {}): {err}",
+                                self.manifest.manifest_id
+                            ),
+                        ));
+                    }
+                }
+                Task::none()
+            }
             Message::BuildPlan => {
                 let Some(root) = self.selected_path.clone() else {
                     self.status_banner = Some((true, "Select an SD card or folder first.".into()));
@@ -414,21 +461,24 @@ impl App {
                 let Some(console) = self.target_console_for_prepare() else {
                     return Task::none();
                 };
-                let mut manifest = self.manifest.clone();
-                if let Err(e) = manifest.select_components(console, &self.components) {
-                    self.status_banner = Some((true, e.to_string()));
-                    return Task::none();
-                }
+                let selected_components = self.components.clone();
                 let include_upstream = false;
                 self.busy = true;
                 self.safe_to_eject = false;
                 self.status_banner = Some((
                     false,
-                    "Downloading and verifying official release files...".into(),
+                    "Checking latest signed catalog and downloading verified release files..."
+                        .into(),
                 ));
 
                 Task::perform(
                     async move {
+                        let (base_manifest, _source, refresh_warn) =
+                            Manifest::refresh_or_fallback();
+                        let mut manifest = base_manifest.clone();
+                        manifest
+                            .select_components(console, &selected_components)
+                            .map_err(|e| e.to_string())?;
                         let cm = manifest
                             .console(console)
                             .ok_or_else(|| format!("Unsupported console {console}"))?;
@@ -446,7 +496,9 @@ impl App {
                             include_upstream,
                             enforce_manifest_expiry: true,
                         };
-                        build_stage_plan(&root, &manifest, &opts, &blobs).map_err(|e| e.to_string())
+                        let plan = build_stage_plan(&root, &manifest, &opts, &blobs)
+                            .map_err(|e| e.to_string())?;
+                        Ok((base_manifest, plan, refresh_warn))
                     },
                     Message::PlanBuilt,
                 )
@@ -454,20 +506,40 @@ impl App {
             Message::PlanBuilt(result) => {
                 self.busy = false;
                 match result {
-                    Ok(plan) => {
+                    Ok((manifest, plan, refresh_warn)) => {
+                        self.manifest = manifest;
                         let count = plan.payloads.len();
+                        let preserved = plan
+                            .changes
+                            .iter()
+                            .filter(|ch| ch.kind == FileChangeKind::Preserved)
+                            .count();
                         self.staged_plan = Some(plan);
                         if count == 0 {
-                            self.status_banner =
-                                Some((false, "All selected files are up to date.".into()));
+                            let msg = if preserved > 0 {
+                                format!(
+                                    "All selected files are up to date ({preserved} custom file(s) preserved)."
+                                )
+                            } else {
+                                "All selected files are up to date.".into()
+                            };
+                            self.status_banner = Some((false, msg));
                             return Task::none();
                         }
-                        self.status_banner = Some((
-                            false,
-                            format!(
-                                "Dry-run preview ready: {count} file(s) will be added or updated. Review and click Apply Setup."
-                            ),
-                        ));
+                        let mut msg = format!(
+                            "Dry-run preview ready: {count} file(s) will be added or updated."
+                        );
+                        if preserved > 0 {
+                            msg.push_str(&format!(
+                                " {preserved} custom file(s) preserved untouched."
+                            ));
+                        }
+                        if let Some(warn) = refresh_warn {
+                            msg.push_str(&format!(" (Offline catalog fallback: {warn})"));
+                        } else {
+                            msg.push_str(" Review and click Apply Setup.");
+                        }
+                        self.status_banner = Some((false, msg));
                     }
                     Err(err) => {
                         self.staged_plan = None;
@@ -875,7 +947,9 @@ impl App {
                         .peekable();
                     if files.peek().is_none() {
                         "Not selected"
-                    } else if files.any(|ch| ch.kind != FileChangeKind::Unchanged) {
+                    } else if files
+                        .any(|ch| matches!(ch.kind, FileChangeKind::Add | FileChangeKind::Update))
+                    {
                         "Changes available"
                     } else {
                         "Up to date"
@@ -908,6 +982,16 @@ impl App {
         }
 
         let controls = row![
+            button(
+                row![
+                    Icon::Update.draw(c.jade, 15),
+                    text("Check for Latest").size(13)
+                ]
+                .spacing(5)
+            )
+            .style(theme::secondary_button(c, false))
+            .padding([9, 12])
+            .on_press_maybe((!self.busy).then_some(Message::RefreshCatalog)),
             button(text("Preview Changes (Dry Run)").size(14))
                 .style(theme::secondary_button(c, false))
                 .padding([9, 14])
@@ -962,13 +1046,18 @@ impl App {
                     FileChangeKind::Add => ("ADD", CheckLevel::Ok),
                     FileChangeKind::Update => ("UPDATE", CheckLevel::Review),
                     FileChangeKind::Unchanged => ("SAME", CheckLevel::Info),
+                    FileChangeKind::Preserved => ("KEEP", CheckLevel::Info),
+                };
+                let label = match &ch.note {
+                    Some(note) => format!("{} — {note}", ch.sd_path),
+                    None => ch.sd_path.clone(),
                 };
                 diff_list = diff_list.push(
                     row![
                         container(text(badge).size(11))
                             .padding([2, 8])
                             .style(theme::pill_style(c, level)),
-                        text(&ch.sd_path).size(12).color(c.ink),
+                        text(label).size(12).color(c.ink),
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),

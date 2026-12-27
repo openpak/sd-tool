@@ -802,3 +802,123 @@ fn ds_menu_and_private_game_records() {
         b"saved"
     );
 }
+
+#[test]
+fn upstream_atmosphere_preserves_custom_hbmenu_such_as_sphaira() {
+    fn make_nro(title: &str, author: &str, extra: &[u8]) -> Vec<u8> {
+        let nro_size: usize = 0x100;
+        let nacp_rel: usize = 0x40;
+        let nacp_size: usize = 0x4000;
+        let mut buf = vec![0u8; nro_size + nacp_rel + nacp_size + extra.len()];
+        buf[0x10..0x14].copy_from_slice(b"NRO0");
+        buf[0x18..0x1c].copy_from_slice(&(nro_size as u32).to_le_bytes());
+        buf[nro_size..nro_size + 4].copy_from_slice(b"ASET");
+        buf[nro_size + 24..nro_size + 32].copy_from_slice(&(nacp_rel as u64).to_le_bytes());
+        buf[nro_size + 32..nro_size + 40].copy_from_slice(&(nacp_size as u64).to_le_bytes());
+        let nacp = nro_size + nacp_rel;
+        buf[nacp..nacp + title.len()].copy_from_slice(title.as_bytes());
+        buf[nacp + 0x200..nacp + 0x200 + author.len()].copy_from_slice(author.as_bytes());
+        buf[nro_size + nacp_rel + nacp_size..].copy_from_slice(extra);
+        buf
+    }
+
+    let stock_new = make_nro("nx-hbmenu", "switchbrew", b"v3.6.1");
+    let stock_old = make_nro("nx-hbmenu", "switchbrew", b"v3.5.1");
+    let sphaira = make_nro("sphaira", "TotalJustice", b"sphaira-custom");
+
+    let zip_bytes = make_zip(&[
+        ("atmosphere/package3", b"stock-pkg3"),
+        ("hbmenu.nro", &stock_new),
+    ]);
+
+    let mut consoles = BTreeMap::new();
+    consoles.insert(
+        "switch".into(),
+        ConsoleManifest {
+            installed_sha256: BTreeMap::new(),
+            display_name: "Nintendo Switch".into(),
+            required_filesystems: vec!["fat32".into()],
+            supported_firmware: vec!["23.6.0".into()],
+            switch_rules: None,
+            wiiu_rules: None,
+            artifacts: vec![Artifact {
+                id: "upstream-atmosphere".into(),
+                label: "Official Atmosphère".into(),
+                kind: ArtifactKind::Zip,
+                required: false,
+                upstream: true,
+                url: "https://example.invalid/ams.zip".into(),
+                sha256: sha256_hex(&zip_bytes),
+                size: zip_bytes.len() as u64,
+                target: "/".into(),
+                allowed_prefixes: vec!["atmosphere/".into(), "hbmenu.nro".into()],
+            }],
+        },
+    );
+    let manifest = Manifest {
+        schema_version: 1,
+        manifest_id: "hbmenu-test".into(),
+        generated_at: Utc::now(),
+        expires_at: Utc::now() + chrono::Duration::days(30),
+        consoles,
+    };
+    let mut blobs = BTreeMap::new();
+    blobs.insert("upstream-atmosphere".into(), zip_bytes);
+    let opts = PrepareOptions {
+        console: ConsoleKind::Switch,
+        include_upstream: true,
+        enforce_manifest_expiry: true,
+    };
+
+    // Case 1: Existing Sphaira at /hbmenu.nro must be preserved untouched.
+    let card_sphaira = TempDir::new().unwrap();
+    put(card_sphaira.path(), "hbmenu.nro", &sphaira);
+    let plan = build_stage_plan(card_sphaira.path(), &manifest, &opts, &blobs).unwrap();
+    let hb_change = plan
+        .changes
+        .iter()
+        .find(|c| c.sd_path == "/hbmenu.nro")
+        .unwrap();
+    assert_eq!(hb_change.kind, FileChangeKind::Preserved);
+    assert!(hb_change.note.as_deref().unwrap().contains("Sphaira"));
+    apply_stage_plan(card_sphaira.path(), &plan).unwrap();
+    assert_eq!(
+        fs::read(card_sphaira.path().join("hbmenu.nro")).unwrap(),
+        sphaira
+    );
+    assert_eq!(
+        fs::read(card_sphaira.path().join("atmosphere/package3")).unwrap(),
+        b"stock-pkg3"
+    );
+
+    // Case 2: Older stock nx-hbmenu updates normally.
+    let card_stock = TempDir::new().unwrap();
+    put(card_stock.path(), "hbmenu.nro", &stock_old);
+    let plan = build_stage_plan(card_stock.path(), &manifest, &opts, &blobs).unwrap();
+    let hb_change = plan
+        .changes
+        .iter()
+        .find(|c| c.sd_path == "/hbmenu.nro")
+        .unwrap();
+    assert_eq!(hb_change.kind, FileChangeKind::Update);
+    apply_stage_plan(card_stock.path(), &plan).unwrap();
+    assert_eq!(
+        fs::read(card_stock.path().join("hbmenu.nro")).unwrap(),
+        stock_new
+    );
+
+    // Case 3: Fresh card with no /hbmenu.nro installs stock hbmenu normally.
+    let card_fresh = TempDir::new().unwrap();
+    let plan = build_stage_plan(card_fresh.path(), &manifest, &opts, &blobs).unwrap();
+    let hb_change = plan
+        .changes
+        .iter()
+        .find(|c| c.sd_path == "/hbmenu.nro")
+        .unwrap();
+    assert_eq!(hb_change.kind, FileChangeKind::Add);
+    apply_stage_plan(card_fresh.path(), &plan).unwrap();
+    assert_eq!(
+        fs::read(card_fresh.path().join("hbmenu.nro")).unwrap(),
+        stock_new
+    );
+}
