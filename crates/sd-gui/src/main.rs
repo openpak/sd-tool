@@ -102,9 +102,9 @@ impl std::fmt::Display for ConsoleChoice {
             ConsoleChoice::Auto => f.write_str("Auto-detect"),
             ConsoleChoice::Switch => f.write_str("Nintendo Switch"),
             ConsoleChoice::WiiU => f.write_str("Wii U"),
-            ConsoleChoice::ThreeDs => f.write_str("Nintendo 3DS"),
-            ConsoleChoice::Wii => f.write_str("Wii"),
-            ConsoleChoice::Ds => f.write_str("Nintendo DS"),
+            ConsoleChoice::ThreeDs => f.write_str("Nintendo 3DS (preview)"),
+            ConsoleChoice::Wii => f.write_str("Wii (preview)"),
+            ConsoleChoice::Ds => f.write_str("Nintendo DS (preview)"),
         }
     }
 }
@@ -938,6 +938,12 @@ impl App {
                     text("Every file is verified by SHA-256 before staging. Replaced files are automatically backed up to /openpak-sd-backups/ with a rollback receipt.")
                         .size(12)
                         .color(c.muted),
+                    text(match console {
+                        ConsoleKind::ThreeDs => "Install the CIA with FBI or select the Homebrew Launcher app below. Check Luma3DS settings before launch.",
+                        ConsoleKind::Wii => "Open the Homebrew Channel to run the patcher or start a disc with the launcher. Keep network backups on the same Wii.",
+                        ConsoleKind::Ds => "Launch the patcher from your flashcart or TWiLight Menu++. On shared 3DS cards, select Nintendo DS for this setup.",
+                        _ => "Safely eject the card before returning it to your console.",
+                    }).size(13).color(c.ink),
                     artifact_rows,
                     controls,
                 ]

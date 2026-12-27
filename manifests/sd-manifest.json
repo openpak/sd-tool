@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "manifest_id": "openpak-sd-2026-12-27",
+  "manifest_id": "openpak-sd-2026-12-27-r2",
   "generated_at": "2026-12-27T00:00:00Z",
   "expires_at": "2027-06-23T00:00:00Z",
   "consoles": {
@@ -170,6 +170,10 @@
     "wii": {
       "display_name": "Wii",
       "installed_sha256": {
+        "/apps/openpak-wii-patcher/meta.xml": "df63d3a8082976a0551a0565f416ec28fdc1a1b01ae134e7b53eb3585cfaff6a",
+        "/apps/openpak-wii-patcher/icon.png": "deae491180df7f7e8c31f19b38c6460bcd98d0e6287f066872e6bb57ffab44c4",
+        "/apps/openpak-wfc-launcher/meta.xml": "c8f208ab64b3bcfab0326d2cb3ca63f27db0e032d4ce35fbb591b09b995db90a",
+        "/apps/openpak-wfc-launcher/icon.png": "f5b93e87ada92e85b5128650a2d0556edb298480b99e642031c59c360df6a115",
         "/apps/openpak-wii-patcher/boot.dol": "a623e9e1fdbf435d3826d1873fd0ba3c815b34d988abc249bd292e13393dfde9",
         "/apps/openpak-wfc-launcher/boot.dol": "516861f6ae803a64f172a7cfeefabd79b1273eeede40873d65a97b538211e036"
       },

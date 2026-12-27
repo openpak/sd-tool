@@ -710,3 +710,95 @@ fn preview_profiles_distinguish_unknown_binaries_from_verified_files() {
         );
     }
 }
+
+fn profile_level(root: &Path, id: &str) -> CheckLevel {
+    analyze_card(root, None, &Manifest::embedded().unwrap())
+        .unwrap()
+        .checks
+        .into_iter()
+        .find(|c| c.id == id)
+        .unwrap()
+        .level
+}
+
+#[test]
+fn three_ds_manual_install_and_restore_records() {
+    let card = TempDir::new().unwrap();
+    let root = card.path();
+    put(root, "cias/nimbus.cia", b"manual");
+    assert_eq!(detect_console(root), Some(ConsoleKind::ThreeDs));
+    let mut m = Manifest::embedded().unwrap();
+    m.consoles.get_mut("3ds").unwrap().artifacts[0].sha256 = sha256_hex(b"manual");
+    let scan = analyze_card(root, None, &m).unwrap();
+    assert!(
+        scan.checks
+            .iter()
+            .any(|c| c.id == "3ds.patcher" && c.level == CheckLevel::Ok)
+    );
+    assert_eq!(profile_level(root, "3ds.luma_config"), CheckLevel::Review);
+    put(
+        root,
+        "luma/config.ini",
+        b"[boot]\r\nenable_external_firm_and_modules=1\r\nenable_game_patching = 1 ; enabled\r\n",
+    );
+    assert_eq!(profile_level(root, "3ds.luma_config"), CheckLevel::Ok);
+    put(
+        root,
+        "luma/config.ini",
+        b"enable_external_firm_and_modules=1\nenable_game_patching=1\nenable_game_patching=0",
+    );
+    assert_eq!(profile_level(root, "3ds.luma_config"), CheckLevel::Review);
+    put(root, "3ds/openpak/system/plugin.managed", b"new");
+    assert_eq!(profile_level(root, "3ds.backup"), CheckLevel::Info);
+    put(root, "3ds/openpak/system/plugin.absent", b"");
+    assert_eq!(profile_level(root, "3ds.backup"), CheckLevel::Review);
+    put(root, "3ds/openpak/system/plugin.previous", b"previous");
+    put(root, "luma/plugins/nimbus.3gx", b"previous");
+    assert_eq!(profile_level(root, "3ds.backup"), CheckLevel::Ok);
+    put(root, "3ds/openpak/system/plugin.original", b"original");
+    assert_eq!(profile_level(root, "3ds.backup"), CheckLevel::Review);
+}
+
+#[test]
+fn wii_apps_and_private_backup() {
+    let card = TempDir::new().unwrap();
+    let root = card.path();
+    let dir = "apps/openpak-wii-patcher/backup";
+    put(root, &format!("{dir}/config.dat.original"), &[1; 7004]);
+    assert_eq!(profile_level(root, "wii.backup"), CheckLevel::Review);
+    put(root, &format!("{dir}/config.dat.managed"), &[2; 7004]);
+    put(root, &format!("{dir}/state.txt"), b"private");
+    assert_eq!(profile_level(root, "wii.backup"), CheckLevel::Ok);
+    assert_eq!(profile_level(root, "wii.launcher.icon"), CheckLevel::Fix);
+    put(root, "apps/openpak-wfc-launcher/icon.png", b"changed");
+    assert_eq!(profile_level(root, "wii.launcher.icon"), CheckLevel::Review);
+    let scan = analyze_card(root, None, &Manifest::embedded().unwrap()).unwrap();
+    assert!(!format_text_report(&scan).contains("private"));
+}
+
+#[test]
+fn ds_menu_and_private_game_records() {
+    let card = TempDir::new().unwrap();
+    let root = card.path();
+    put(root, "_DS_MENU.DAT", b"menu");
+    assert_eq!(detect_console(root), Some(ConsoleKind::Ds));
+    assert_eq!(profile_level(root, "ds.menu"), CheckLevel::Info);
+    fs::remove_file(root.join("_DS_MENU.DAT")).unwrap();
+    fs::create_dir_all(root.join("_nds/TWiLightMenu")).unwrap();
+    assert_eq!(profile_level(root, "ds.menu"), CheckLevel::Review);
+    put(root, "BOOT.NDS", b"menu");
+    assert_eq!(profile_level(root, "ds.menu"), CheckLevel::Info);
+    put(root, "roms/nds/secret.nds.original", b"saved");
+    assert_eq!(profile_level(root, "ds.backup"), CheckLevel::Review);
+    put(root, "roms/nds/secret.nds", b"game");
+    put(root, "roms/nds/secret.nds.openpak", b"state");
+    assert_eq!(profile_level(root, "ds.backup"), CheckLevel::Ok);
+    put(root, "roms/nds/secret.nds.openpak-tmp", b"temp");
+    assert_eq!(profile_level(root, "ds.backup"), CheckLevel::Review);
+    let scan = analyze_card(root, None, &Manifest::embedded().unwrap()).unwrap();
+    assert!(!format_text_report(&scan).contains("secret"));
+    assert_eq!(
+        fs::read(root.join("roms/nds/secret.nds.original")).unwrap(),
+        b"saved"
+    );
+}

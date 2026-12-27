@@ -294,6 +294,11 @@ pub fn build_stage_plan(
         for (sd_path, data) in items {
             let lower = sd_path.to_ascii_lowercase();
             if lower.starts_with("/openpak-sd-backups/")
+                || lower.starts_with("/3ds/openpak/system/")
+                || lower.starts_with("/apps/openpak-wii-patcher/backup/")
+                || lower.ends_with(".nds.original")
+                || lower.ends_with(".nds.openpak")
+                || lower.ends_with(".nds.openpak-tmp")
                 || (lower.contains("/openpak/system/") && lower.ends_with(".original"))
             {
                 return Err(SdError::UnsafePath(sd_path));

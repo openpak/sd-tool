@@ -157,13 +157,16 @@ pub fn detect_console(root: &Path) -> Option<ConsoleKind> {
         || root.join("boot.firm").is_file()
         || root.join("Nintendo 3DS").is_dir()
         || root.join("3ds").is_dir()
+        || root.join("cias/OpenPak-3DS-Patcher.cia").is_file()
+        || root.join("cias/nimbus.cia").is_file()
+        || root.join("nimbus.cia").is_file()
     {
         return Some(ConsoleKind::ThreeDs);
     }
     if root.join("apps").is_dir() || root.join("boot.elf").is_file() {
         return Some(ConsoleKind::Wii);
     }
-    if root.join("_nds").is_dir() || root.join("OpenPak-DS-Patcher.nds").is_file() {
+    if profiles::ds_layout(root) {
         return Some(ConsoleKind::Ds);
     }
     None
@@ -217,18 +220,27 @@ pub fn analyze_card(
             .console(console)
             .ok_or_else(|| crate::SdError::UnsupportedConsole(console.to_string()))?;
         for check in &mut checks {
-            let expected = profile.installed_sha256.get(&check.path).or_else(|| {
+            let target = match check.id.as_str() {
+                "3ds.patcher" => "/cias/OpenPak-3DS-Patcher.cia",
+                "3ds.homebrew" => "/3ds/OpenPak-3DS-Patcher.3dsx",
+                _ => check.path.as_str(),
+            };
+            let expected = profile.installed_sha256.get(target).or_else(|| {
                 profile
                     .artifacts
                     .iter()
-                    .find(|art| art.target == check.path)
+                    .find(|art| art.target == target)
                     .map(|a| &a.sha256)
             });
             if let Some(expected) = expected
                 && check.level == CheckLevel::Ok
             {
                 let file = root.join(check.path.trim_start_matches('/'));
-                check.observed_sha256 = fs::read(file).ok().map(|bytes| sha256_hex(&bytes));
+                check.observed_sha256 = fs::File::open(file).ok().and_then(|mut source| {
+                    let mut hash = Sha256::new();
+                    std::io::copy(&mut source, &mut hash).ok()?;
+                    Some(hex::encode(hash.finalize()))
+                });
                 if check.observed_sha256.as_ref() != Some(expected) {
                     check.level = CheckLevel::Review;
                     check.detail = "The file could not be verified against this release.".into();
@@ -1307,171 +1319,8 @@ fn inspect_wiiu_managed_file(
     }
 }
 
-// --- 3DS, Wii, DS analyzers ---
-
-fn analyze_3ds(root: &Path) -> Vec<SdCheck> {
-    let mut checks = Vec::new();
-    let boot_firm = root.join("boot.firm");
-    checks.push(if boot_firm.is_file() {
-        SdCheck {
-            id: "3ds.luma".into(),
-            level: CheckLevel::Ok,
-            label: "Luma3DS bootloader".into(),
-            path: "/boot.firm".into(),
-            detail: "boot.firm found on SD root.".into(),
-            advice: "Ensure you are running Luma3DS 13 or newer.".into(),
-            observed_sha256: None,
-        }
-    } else {
-        SdCheck {
-            id: "3ds.luma".into(),
-            level: CheckLevel::Fix,
-            label: "Luma3DS bootloader".into(),
-            path: "/boot.firm".into(),
-            detail: "boot.firm is missing from the SD card root.".into(),
-            advice: "Set up Luma3DS 13+ before installing OpenPak 3DS Patcher.".into(),
-            observed_sha256: None,
-        }
-    });
-
-    let luma_cfg = root.join("luma/config.ini");
-    if let Ok(text) = fs::read_to_string(&luma_cfg) {
-        let ext_firms = text.lines().any(|l| {
-            l.trim()
-                .eq_ignore_ascii_case("enable_external_firm_and_modules = 1")
-        });
-        let game_patch = text
-            .lines()
-            .any(|l| l.trim().eq_ignore_ascii_case("enable_game_patching = 1"));
-        if ext_firms && game_patch {
-            checks.push(SdCheck {
-                id: "3ds.luma_config".into(),
-                level: CheckLevel::Ok,
-                label: "Luma3DS options".into(),
-                path: "/luma/config.ini".into(),
-                detail: "External FIRMs/modules and game patching are enabled.".into(),
-                advice: "Required Luma3DS options are active.".into(),
-                observed_sha256: None,
-            });
-        } else {
-            checks.push(SdCheck {
-                id: "3ds.luma_config".into(),
-                level: CheckLevel::Review,
-                label: "Luma3DS options".into(),
-                path: "/luma/config.ini".into(),
-                detail:
-                    "External FIRMs/modules or game patching is not enabled in luma/config.ini."
-                        .into(),
-                advice: "Hold SELECT on 3DS boot and enable both options in Luma3DS configuration."
-                    .into(),
-                observed_sha256: None,
-            });
-        }
-    }
-
-    checks.push(profile_file(
-        root,
-        "3ds.patcher",
-        "OpenPak 3DS Patcher (CIA)",
-        "/cias/OpenPak-3DS-Patcher.cia",
-    ));
-    checks.push(profile_file(
-        root,
-        "3ds.homebrew",
-        "OpenPak 3DS Patcher (Homebrew Launcher)",
-        "/3ds/OpenPak-3DS-Patcher.3dsx",
-    ));
-    if root.join("luma/payloads/GodMode9.firm").is_file() {
-        checks.push(layout_note(
-            "3ds.godmode9",
-            "GodMode9 payload",
-            "/luma/payloads/GodMode9.firm",
-            "Optional payload found. Its version was not checked.",
-        ));
-    }
-    checks
-}
-
-fn layout_note(id: &str, label: &str, path: &str, detail: &str) -> SdCheck {
-    SdCheck {
-        id: id.into(),
-        label: label.into(),
-        path: path.into(),
-        level: CheckLevel::Info,
-        detail: detail.into(),
-        advice: String::new(),
-        observed_sha256: None,
-    }
-}
-fn profile_file(root: &Path, id: &str, label: &str, path: &str) -> SdCheck {
-    let mut check = layout_note(
-        id,
-        label,
-        path,
-        "File not found. Use Prepare to review available files.",
-    );
-    if root.join(path.trim_start_matches('/')).is_file() {
-        check.level = CheckLevel::Ok;
-        check.detail = "File found. No version check available.".into();
-    }
-    check
-}
-
-fn analyze_wii(root: &Path) -> Vec<SdCheck> {
-    let apps = root.join("apps");
-    let mut checks = vec![if apps.is_dir() {
-        SdCheck {
-            id: "wii.apps".into(),
-            level: CheckLevel::Ok,
-            label: "Homebrew Channel folder".into(),
-            path: "/apps".into(),
-            detail: "/apps directory found.".into(),
-            advice: "Ready for Wii homebrew apps.".into(),
-            observed_sha256: None,
-        }
-    } else {
-        SdCheck {
-            id: "wii.apps".into(),
-            level: CheckLevel::Info,
-            label: "Homebrew Channel folder".into(),
-            path: "/apps".into(),
-            detail: "/apps directory does not exist yet.".into(),
-            advice: "Prepare SD will create /apps and extract OpenPak Wii Patcher.".into(),
-            observed_sha256: None,
-        }
-    }];
-
-    checks.push(profile_file(
-        root,
-        "wii.patcher",
-        "OpenPak Wii Patcher",
-        "/apps/openpak-wii-patcher/boot.dol",
-    ));
-    checks.push(profile_file(
-        root,
-        "wii.launcher",
-        "OpenPak Wii Launcher",
-        "/apps/openpak-wfc-launcher/boot.dol",
-    ));
-    checks
-}
-
-fn analyze_ds(root: &Path) -> Vec<SdCheck> {
-    let layout = if root.join("_nds/TWiLightMenu").is_dir() {
-        "TWiLight Menu++ folder found. Its version was not checked."
-    } else {
-        "No TWiLight Menu++ folder found. A compatible flashcart menu may also launch the patcher."
-    };
-    vec![
-        profile_file(
-            root,
-            "ds.patcher",
-            "OpenPak DS Patcher",
-            "/OpenPak-DS-Patcher.nds",
-        ),
-        layout_note("ds.menu", "DS launch options", "/_nds/TWiLightMenu", layout),
-    ]
-}
+mod profiles;
+use profiles::{analyze_3ds, analyze_ds, analyze_wii};
 
 // --- Switch boot_baseline & openpak_boot_build exact parity helpers ---
 

@@ -198,7 +198,10 @@ jobs:
 
           ### Console profiles
           - **Nintendo Switch and Wii U** — check common setup problems, install selected components and recover previous files offline.
-          - **3DS, Wii and DS** — preview profiles with file verification. Physical console testing is still pending.
+          - **Nintendo 3DS** — check Luma3DS settings, both patcher formats and system patch backups.
+          - **Wii** — verify all six Homebrew Channel files and check for incomplete network backups.
+          - **Nintendo DS** — detect common flashcart menus and TWiLight Menu++, verify the patcher and flag incomplete game backups without listing games.
+          - These three profiles are previews pending physical console testing. Use the console patcher to undo changes made on the console.
           - File preparation and migration were tested on simulated card folders. Keep a separate backup before writing to a real card.
 
           ![Light theme](https://raw.githubusercontent.com/openpak/sd-tool/${TAG}/docs/sd-light.png)
