@@ -22,6 +22,12 @@ Standalone cross-platform PC utility for analyzing, preparing, and recovering co
 - **Offline PC Recovery:** Works 100% offline to roll back interrupted transactions, restore Switch `boot.original`/`boot.managed`, park conflicting Switch Loader KIPs or competing Wii U Inkay plugins without deleting them, enable Wii U `connect_to_network`, switch a Wii U SD card back to Nintendo offline (restoring `/wiiu/openpak/system` originals and `config.flag-was-off`), clean macOS `._*` files and archive bits, or revert a previous `openpak-sd` receipt while preserving any files edited afterwards.
 - **Redacted Support Reports:** Copies or saves a clean diagnostic report (`.txt` or `.json`) stripped of local paths, host usernames, serial numbers, game lists, and saves.
 
+## Desktop interface
+
+<p><img src="docs/sd-light.png" alt="OpenPak SD Tool light theme" width="38%"> <img src="docs/sd-dark.png" alt="OpenPak SD Tool dark theme" width="38%"></p>
+
+OpenPak's wordmarks and rounded M PLUS fonts are embedded locally. See [OFL.txt](crates/sd-gui/assets/OFL.txt) for the font license. Windows embeds the launcher icon in the GUI executable. The macOS application bundle includes an ICNS icon. On Linux, place the executable on your PATH, the included desktop entry in `~/.local/share/applications/` and the matching PNG in `~/.local/share/icons/hicolor/512x512/apps/`.
+
 ## Guided setup and migration
 
 The native GUI follows the system theme at startup, refreshes removable drives every four seconds and accepts dropped folders. Select the card before choosing a console. Preview compares files against the bundled catalog, including any optional components selected. It does not query for newer upstream versions. A missing or unrecognized layout requires explicit console selection.

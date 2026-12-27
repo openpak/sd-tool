@@ -76,7 +76,9 @@ jobs:
           mkdir -p "${STAGE}"
           cp "target/${{ matrix.target }}/release/openpak-sd" "${STAGE}/"
           cp "target/${{ matrix.target }}/release/openpak-sd-gui" "${STAGE}/"
-          cp LICENSE README.md "${STAGE}/"
+          cp LICENSE README.md crates/sd-gui/assets/OFL.txt "${STAGE}/"
+          cp crates/sd-gui/assets/openpak-icon-512.png "${STAGE}/org.openpak.sd-tool.png"
+          cp crates/sd-gui/assets/org.openpak.sd-tool.desktop "${STAGE}/"
           chmod +x "${STAGE}/openpak-sd" "${STAGE}/openpak-sd-gui"
           tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
 
@@ -92,11 +94,21 @@ jobs:
           mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
           cp "target/${{ matrix.target }}/release/openpak-sd-gui" "${APP}/Contents/MacOS/openpak-sd-gui"
           chmod +x "${APP}/Contents/MacOS/openpak-sd-gui"
+          mkdir OpenPak.iconset
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" crates/sd-gui/assets/openpak-icon-512.png --out "OpenPak.iconset/icon_${size}x${size}.png"
+            if [[ "$size" -lt 512 ]]; then
+              sips -z "$((size*2))" "$((size*2))" crates/sd-gui/assets/openpak-icon-512.png --out "OpenPak.iconset/icon_${size}x${size}@2x.png"
+            fi
+          done
+          iconutil -c icns OpenPak.iconset -o "${APP}/Contents/Resources/OpenPak.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
+            <key>CFBundleIconFile</key>
+            <string>OpenPak.icns</string>
             <key>CFBundleName</key>
             <string>OpenPak SD Tool</string>
             <key>CFBundleDisplayName</key>
@@ -118,7 +130,7 @@ jobs:
           EOF
           cp "target/${{ matrix.target }}/release/openpak-sd" "${STAGE}/openpak-sd"
           chmod +x "${STAGE}/openpak-sd"
-          cp LICENSE README.md "${STAGE}/"
+          cp LICENSE README.md crates/sd-gui/assets/OFL.txt "${STAGE}/"
           (cd dist && ditto -c -k --sequesterRsrc --keepParent "${NAME}" "${NAME}.zip")
 
       - name: Package Windows archive
@@ -131,7 +143,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target\${{ matrix.target }}\release\openpak-sd.exe" "$stage\"
           Copy-Item "target\${{ matrix.target }}\release\openpak-sd-gui.exe" "$stage\"
-          Copy-Item "LICENSE", "README.md" "$stage\"
+          Copy-Item "LICENSE", "README.md", "crates/sd-gui/assets/OFL.txt" "$stage\"
           Compress-Archive -Path $stage -DestinationPath "dist\$name.zip" -Force
 
       - uses: actions/upload-artifact@v4
@@ -171,6 +183,9 @@ jobs:
           ## OpenPak SD Tool ${TAG}
 
           Standalone native Rust utility (\`openpak-sd-gui\` and \`openpak-sd\` CLI) for analyzing, preparing, and recovering console SD cards on Windows, macOS, and Linux (x86_64 & ARM64).
+
+          ### Desktop appearance
+          Light and dark OpenPak wordmarks, rounded typography, matching desktop icons and illustrated navigation.
 
           ### Card setup and migration
           - Choose individual components, preview file changes and confirm the destination before applying.

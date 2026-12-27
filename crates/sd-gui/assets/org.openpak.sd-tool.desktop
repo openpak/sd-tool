@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OpenPak SD Tool
+Comment=Check, prepare and recover console SD cards
+Exec=openpak-sd-gui
+Icon=org.openpak.sd-tool
+Categories=Utility;FileTools;
+Terminal=false

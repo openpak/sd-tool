@@ -13,6 +13,8 @@ pub struct OpenPakColors {
     pub ink_2: Color,
     pub muted: Color,
     pub jade: Color,
+    pub tint: Color,
+    pub on_jade: Color,
     pub jade_hover: Color,
     pub ok: Color,
     pub ok_bg: Color,
@@ -25,15 +27,15 @@ pub struct OpenPakColors {
 }
 
 pub const DARK: OpenPakColors = OpenPakColors {
-    paper: Color::from_rgb(0.059, 0.078, 0.114),   // #0f141d
+    paper: iced::color!(0x0b1c29),
     paper_2: Color::from_rgb(0.082, 0.110, 0.157), // #151c28
-    raised: Color::from_rgb(0.102, 0.133, 0.196),  // #1a2232
-    border: Color::from_rgb(0.180, 0.227, 0.310),
+    raised: iced::color!(0x142938),
+    border: iced::color!(0x33435d),
     ink: Color::from_rgb(0.945, 0.961, 0.976),   // #f1f5f9
     ink_2: Color::from_rgb(0.796, 0.835, 0.882), // #cbd5e1
     muted: Color::from_rgb(0.545, 0.608, 0.698), // #8b9bb2
-    jade: Color::from_rgb(0.000, 0.490, 0.475),  // #007d79
-    jade_hover: Color::from_rgb(0.055, 0.588, 0.565),
+    jade: iced::color!(0x53d3c4),
+    jade_hover: iced::color!(0x92ebdc),
     ok: Color::from_rgb(0.204, 0.827, 0.600), // #34d399
     ok_bg: Color::from_rgba(0.204, 0.827, 0.600, 0.14),
     info: Color::from_rgb(0.376, 0.647, 0.980), // #60a5fa
@@ -42,18 +44,20 @@ pub const DARK: OpenPakColors = OpenPakColors {
     warn_bg: Color::from_rgba(0.984, 0.749, 0.141, 0.15),
     bad: Color::from_rgb(0.984, 0.443, 0.522), // #fb7185
     bad_bg: Color::from_rgba(0.984, 0.443, 0.522, 0.16),
+    on_jade: iced::color!(0x0b1c29),
+    tint: iced::color!(0x103635),
 };
 
 pub const LIGHT: OpenPakColors = OpenPakColors {
-    paper: Color::from_rgb(0.945, 0.957, 0.973),   // #f1f4f8
+    paper: iced::color!(0xf5f7f9),
     paper_2: Color::from_rgb(0.906, 0.925, 0.953), // #e7ecf3
     raised: Color::from_rgb(1.0, 1.0, 1.0),        // #ffffff
-    border: Color::from_rgb(0.808, 0.843, 0.894),
-    ink: Color::from_rgb(0.059, 0.090, 0.165),   // #0f172a
+    border: iced::color!(0xdce3ed),
+    ink: iced::color!(0x142938),
     ink_2: Color::from_rgb(0.200, 0.255, 0.333), // #334155
-    muted: Color::from_rgb(0.357, 0.412, 0.490), // #5b697d
-    jade: Color::from_rgb(0.000, 0.490, 0.475),  // #007d79
-    jade_hover: Color::from_rgb(0.000, 0.412, 0.396),
+    muted: iced::color!(0x506374),
+    jade: iced::color!(0x007d79),
+    jade_hover: iced::color!(0x006e6a),
     ok: Color::from_rgb(0.051, 0.541, 0.294), // #0d8a4b
     ok_bg: Color::from_rgba(0.051, 0.541, 0.294, 0.12),
     info: Color::from_rgb(0.114, 0.306, 0.847), // #1d4ed8
@@ -62,6 +66,8 @@ pub const LIGHT: OpenPakColors = OpenPakColors {
     warn_bg: Color::from_rgba(0.706, 0.325, 0.035, 0.12),
     bad: Color::from_rgb(0.863, 0.149, 0.149), // #dc2626
     bad_bg: Color::from_rgba(0.863, 0.149, 0.149, 0.12),
+    on_jade: iced::color!(0xffffff),
+    tint: iced::color!(0xe0f5f1),
 };
 
 pub fn colors(dark: bool) -> OpenPakColors {
@@ -93,7 +99,7 @@ pub fn card_style(c: OpenPakColors) -> impl Fn(&Theme) -> container::Style {
         border: Border {
             color: c.border,
             width: 1.0,
-            radius: 10.0.into(),
+            radius: 16.0.into(),
         },
         ..Default::default()
     }
@@ -106,7 +112,7 @@ pub fn inset_style(c: OpenPakColors) -> impl Fn(&Theme) -> container::Style {
         border: Border {
             color: c.border,
             width: 1.0,
-            radius: 8.0.into(),
+            radius: 12.0.into(),
         },
         ..Default::default()
     }
@@ -140,11 +146,15 @@ pub fn primary_button(c: OpenPakColors) -> impl Fn(&Theme, button::Status) -> bu
         };
         button::Style {
             background: Some(bg.into()),
-            text_color: Color::WHITE,
+            text_color: if status == button::Status::Disabled {
+                c.muted
+            } else {
+                c.on_jade
+            },
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
-                radius: 8.0.into(),
+                radius: 12.0.into(),
             },
             ..Default::default()
         }
@@ -160,20 +170,49 @@ pub fn secondary_button(
             c.jade
         } else {
             match status {
-                button::Status::Hovered | button::Status::Pressed => c.paper_2,
+                button::Status::Hovered | button::Status::Pressed => c.tint,
                 _ => c.raised,
             }
         };
-        let fg = if active { Color::WHITE } else { c.ink };
+        let fg = if active { c.on_jade } else { c.ink };
         button::Style {
             background: Some(bg.into()),
             text_color: fg,
             border: Border {
                 color: if active { c.jade } else { c.border },
                 width: 1.0,
-                radius: 8.0.into(),
+                radius: 12.0.into(),
             },
             ..Default::default()
         }
+    }
+}
+
+pub const BOLD: iced::Font = iced::Font {
+    weight: iced::font::Weight::Bold,
+    ..iced::Font::with_name("Rounded Mplus 1c Bold")
+};
+pub const TITLE: iced::Font = iced::Font {
+    weight: iced::font::Weight::ExtraBold,
+    ..iced::Font::with_name("Rounded Mplus 1c ExtraBold")
+};
+
+pub fn picker(
+    c: OpenPakColors,
+) -> impl Fn(&Theme, iced::widget::pick_list::Status) -> iced::widget::pick_list::Style {
+    move |_, status| iced::widget::pick_list::Style {
+        text_color: c.ink,
+        placeholder_color: c.muted,
+        handle_color: c.jade,
+        background: c.paper.into(),
+        border: Border {
+            radius: 10.into(),
+            width: 1.,
+            color: if matches!(status, iced::widget::pick_list::Status::Active) {
+                c.border
+            } else {
+                c.jade
+            },
+        },
     }
 }

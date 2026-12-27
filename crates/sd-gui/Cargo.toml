@@ -14,3 +14,7 @@ path = "src/main.rs"
 iced.workspace = true
 rfd.workspace = true
 sd-core = { path = "../sd-core" }
+png = "0.17"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

@@ -3,7 +3,9 @@
     windows_subsystem = "windows"
 )]
 
+mod icons;
 mod theme;
+use icons::Icon;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -24,6 +26,13 @@ use sd_core::stage::{
 
 pub fn main() -> iced::Result {
     iced::application("OpenPak SD Tool", App::update, App::view)
+        .font(&include_bytes!("../assets/mplus-rounded-500.ttf")[..])
+        .font(&include_bytes!("../assets/mplus-rounded-700.ttf")[..])
+        .font(&include_bytes!("../assets/mplus-rounded-800.ttf")[..])
+        .default_font(iced::Font {
+            weight: iced::font::Weight::Medium,
+            ..iced::Font::with_name("Rounded Mplus 1c Medium")
+        })
         .subscription(|_| {
             iced::Subscription::batch([
                 iced::event::listen_with(|event, _, _| {
@@ -38,6 +47,7 @@ pub fn main() -> iced::Result {
         })
         .theme(App::theme)
         .window(iced::window::Settings {
+            icon: Some(icons::window_icon()),
             size: iced::Size::new(980., 700.),
             min_size: Some(iced::Size::new(600., 560.)),
             ..Default::default()
@@ -565,30 +575,26 @@ impl App {
     fn view(&self) -> Element<'_, Message> {
         let c = theme::colors(self.dark_mode);
 
-        // Header bar
+        let label = |icon: Icon, name: &'static str| {
+            row![icon.draw(c.jade, 16), text(name).size(13).font(theme::BOLD)]
+                .spacing(6)
+                .align_y(Alignment::Center)
+        };
         let header = row![
-            column![
-                text("OpenPak SD Tool").size(22).color(c.ink),
-                text("Check, prepare and recover your SD card")
-                    .size(13)
-                    .color(c.muted),
-            ]
-            .spacing(2),
+            icons::wordmark(self.dark_mode),
+            text("SD Tool").font(theme::TITLE).size(21).color(c.jade),
             horizontal_space(),
-            button(
-                text(if self.dark_mode {
-                    "Light theme"
-                } else {
-                    "Dark theme"
-                })
-                .size(13)
-            )
+            button(if self.dark_mode {
+                label(Icon::Sun, "Light")
+            } else {
+                label(Icon::Moon, "Dark")
+            })
             .style(theme::secondary_button(c, false))
             .padding([8, 12])
-            .on_press(Message::ToggleTheme),
+            .on_press(Message::ToggleTheme)
         ]
-        .align_y(Alignment::Center)
-        .spacing(12);
+        .spacing(10)
+        .align_y(Alignment::Center);
 
         // Drive selector strip
         let labels = self
@@ -618,22 +624,24 @@ impl App {
             Message::SelectDrive(paths[&label].clone())
         })
         .placeholder("Select a removable drive")
+        .padding(8)
+        .style(theme::picker(c))
         .width(Length::Fill)
         .text_size(13);
         let target_line = match &self.selected_path {
             Some(p) => format!("Target: {}", p.display()),
-            None => "Target: none selected".into(),
+            None => "Choose a drive or drop a folder here".into(),
         };
 
         let target_bar = container(
             column![
                 row![
                     drive_buttons,
-                    button(text("Refresh").size(13))
+                    button(label(Icon::Update, "Refresh"))
                         .style(theme::secondary_button(c, false))
                         .padding([7, 12])
                         .on_press(Message::RefreshDrives),
-                    button(text("Choose Folder...").size(13))
+                    button(label(Icon::Folder, "Choose folder"))
                         .style(theme::secondary_button(c, false))
                         .padding([7, 12])
                         .on_press(Message::PickFolder),
@@ -645,14 +653,14 @@ impl App {
                         .width(Length::Fill)
                         .size(12)
                         .color(c.muted),
-                    horizontal_space(),
-                    text("Console:").size(12).color(c.muted),
+                    text("Console").size(12).color(c.muted),
                     pick_list(
                         &ConsoleChoice::ALL[..],
                         Some(self.console_choice),
                         Message::SelectConsole
                     )
-                    .text_size(12),
+                    .text_size(12)
+                    .style(theme::picker(c)),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -663,37 +671,31 @@ impl App {
         .width(Length::Fill)
         .style(theme::card_style(c));
 
-        // Navigation tabs
-        let nav = row![
-            button("Home")
-                .style(theme::secondary_button(c, self.tab == Tab::Home))
-                .on_press(Message::SelectTab(Tab::Home)),
-            button("Backups")
-                .style(theme::secondary_button(c, self.tab == Tab::Backup))
-                .on_press(Message::SelectTab(Tab::Backup)),
-            button(text("Check").size(14))
-                .style(theme::secondary_button(c, self.tab == Tab::Analyze))
-                .padding([8, 10])
-                .on_press(Message::SelectTab(Tab::Analyze)),
-            button(text("Prepare").size(14))
-                .style(theme::secondary_button(c, self.tab == Tab::Prepare))
-                .padding([8, 10])
-                .on_press(Message::SelectTab(Tab::Prepare)),
-            button(text("Recover SD").size(13))
-                .style(theme::secondary_button(c, self.tab == Tab::Recover))
-                .padding([8, 10])
-                .on_press(Message::SelectTab(Tab::Recover)),
-            horizontal_space(),
-            button(text("Rescan").size(13))
-                .style(theme::primary_button(c))
-                .padding([8, 14])
-                .on_press_maybe(
-                    (!self.busy && self.selected_path.is_some()).then_some(Message::RunScan)
-                ),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-
+        let mut nav = iced::widget::Row::new()
+            .spacing(6)
+            .align_y(Alignment::Center);
+        for (tab, name, icon) in [
+            (Tab::Home, "Home", Icon::Home),
+            (Tab::Analyze, "Check", Icon::Check),
+            (Tab::Prepare, "Prepare", Icon::Card),
+            (Tab::Recover, "Recover SD", Icon::Repair),
+            (Tab::Backup, "Backups", Icon::Backup),
+        ] {
+            let active = self.tab == tab;
+            nav = nav.push(
+                button(
+                    row![
+                        icon.draw(if active { c.on_jade } else { c.jade }, 16),
+                        text(name).font(theme::BOLD).size(13)
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .style(theme::secondary_button(c, active))
+                .padding([9, 10])
+                .on_press(Message::SelectTab(tab)),
+            );
+        }
         let mut body = column![header, target_bar, nav].spacing(14);
 
         if let Some((is_err, msg)) = &self.status_banner {
@@ -717,22 +719,24 @@ impl App {
         }
         let content: Element<'_, Message> = match self.tab {
             Tab::Home=>{
-                let mut choices=column![text("What would you like to do?").size(21)].spacing(10);
-                for (title,detail,tab) in [
-                    ("Prepare a new card","Choose your console above, then preview the files.",Tab::Prepare),
-                    ("Check my card","Find missing files and see how to fix them.",Tab::Analyze),
-                    ("Update components","Compare the available releases with your files.",Tab::Prepare),
-                    ("Repair my card","Recover a previous setup or resolve conflicts offline.",Tab::Recover),
-                    ("Back up or migrate","Make a verified copy on your computer or restore to an empty card.",Tab::Backup)]{
-                    choices=choices.push(button(column![text(title).size(16),text(detail).size(13)].spacing(4)).width(Length::Fill).padding(12).style(theme::secondary_button(c,false)).on_press(Message::SelectTab(tab)));
+                let mut choices=column![text("What would you like to do?").size(21).font(theme::TITLE)].spacing(10);
+                for (title,detail,tab,icon) in [
+                    ("Prepare a new card","Choose your console and preview the files to add.",Tab::Prepare,Icon::Card),
+                    ("Check my card","Find missing files and see how to fix them.",Tab::Analyze,Icon::Check),
+                    ("Update components","Compare available releases with the files on your card.",Tab::Prepare,Icon::Update),
+                    ("Repair my card","Recover a previous setup or resolve conflicts offline.",Tab::Recover,Icon::Repair),
+                    ("Back up or migrate","Save a verified copy or restore it to an empty card.",Tab::Backup,Icon::Backup)]{
+                    let badge=container(icon.draw(c.jade,24)).padding(11).style(move |_|container::Style{background:Some(c.tint.into()),border:iced::Border::default().rounded(14),..Default::default()});
+                    let content=row![badge,column![text(title).font(theme::BOLD).size(16),text(detail).color(c.muted).size(13)].spacing(3).width(Length::Fill),Icon::Next.draw(c.jade,18)].spacing(14).align_y(Alignment::Center);
+                    choices=choices.push(button(content).width(Length::Fill).padding(14).style(theme::secondary_button(c,false)).on_press(Message::SelectTab(tab)));
                 }
                 scrollable(choices).into()
             }
-            Tab::Backup=>column![text("Backup and migration").size(21),
+            Tab::Backup=>scrollable(column![text("Backup and migration").font(theme::TITLE).size(21),
             text("Choose the card above. A backup copies all visible files, including private data. Keep it on your computer. Hidden partitions are not copied."),
-            button("Back up to computer…").on_press_maybe(self.selected_path.is_some().then_some(Message::Snapshot(false))),
+            button(label(Icon::Backup,"Back up to computer…")).padding(12).style(theme::secondary_button(c,false)).on_press_maybe(self.selected_path.is_some().then_some(Message::Snapshot(false))),
             text("To migrate, select an empty card above, then choose your saved backup. An interrupted restore may leave partial files."),
-            button("Restore to empty card…").on_press_maybe(self.selected_path.is_some().then_some(Message::Snapshot(true)))].spacing(16).into(),
+            button(label(Icon::Restore,"Restore to empty card…")).padding(12).style(theme::secondary_button(c,false)).on_press_maybe(self.selected_path.is_some().then_some(Message::Snapshot(true)))].spacing(16)).into(),
             Tab::Analyze => self.view_analyze(c),
             Tab::Prepare => self.view_prepare(c),
             Tab::Recover => self.view_recover(c),
@@ -778,11 +782,15 @@ impl App {
                 .size(15)
                 .text_size(13)
                 .on_toggle(Message::ToggleTechnical),
-            button(text("Copy Report").size(13))
+            button(row![Icon::Update.draw(c.jade, 15), text("Rescan").size(13)].spacing(5))
+                .padding([6, 10])
+                .style(theme::secondary_button(c, false))
+                .on_press_maybe((!self.busy).then_some(Message::RunScan)),
+            button(row![Icon::Copy.draw(c.jade, 15), text("Copy report").size(13)].spacing(5))
                 .style(theme::secondary_button(c, false))
                 .padding([6, 12])
                 .on_press(Message::CopyReport),
-            button(text("Save Report...").size(13))
+            button(row![Icon::Save.draw(c.jade, 15), text("Save report").size(13)].spacing(5))
                 .style(theme::secondary_button(c, false))
                 .padding([6, 12])
                 .on_press(Message::SaveReport),
@@ -797,7 +805,7 @@ impl App {
                     container(text(check.level.label()).size(11))
                         .padding([3, 9])
                         .style(theme::pill_style(c, check.level)),
-                    text(&check.label).size(15).color(c.ink),
+                    text(&check.label).font(theme::BOLD).size(15).color(c.ink),
                     horizontal_space(),
                     text(if self.show_technical {
                         check.path.as_str()
@@ -878,7 +886,7 @@ impl App {
                 container(
                     row![
                         column![
-                            text(&art.label).size(14).color(c.ink),
+                            text(&art.label).font(theme::BOLD).size(14).color(c.ink),
                             text(format!(
                                 "{status} · {} · {:.2} MiB",
                                 art.target,
@@ -1017,7 +1025,7 @@ impl App {
                 container(
                     row![
                         column![
-                            text(&opt.title).size(15).color(c.ink),
+                            text(&opt.title).font(theme::BOLD).size(15).color(c.ink),
                             text(&opt.description).size(12).color(c.muted),
                         ]
                         .spacing(4)
