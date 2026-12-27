@@ -64,7 +64,7 @@ jobs:
       - name: Build release binaries
         env:
           MACOSX_DEPLOYMENT_TARGET: "11.0"
-        run: cargo build --workspace --release --target ${{ matrix.target }}
+        run: cargo build --workspace --locked --release --target ${{ matrix.target }}
 
       - name: Package Linux archive
         if: runner.os == 'Linux'
@@ -166,6 +166,9 @@ jobs:
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
         run: |
+          test "$(find . -maxdepth 1 -name 'openpak-sd-tool-*' -type f | wc -l)" -eq 6
+          for archive in *.zip; do unzip -tq "$archive"; done
+          for archive in *.tar.gz; do tar -tzf "$archive" >/dev/null; done
           sha256sum openpak-sd-tool-* | sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -193,15 +196,18 @@ jobs:
           - The CLI requires an explicit console for preparation and a trusted key and signature for custom catalogs.
           - [Player guide](https://docs.openpak.org/players/setup/sd-tool/)
 
-          ### Supported in this alpha
-          - **Nintendo Switch:** Full read-only SD analysis (parity with Switch Patcher SD Inspector), FAT32/exFAT & macOS attribute checks, transactional staging of verified OpenPak Switch Patcher releases + optional official Atmosphère / Hekate, offline PC recovery, and redacted support reports.
-          - **Wii U:** Full read-only SD analysis (EnvironmentLoader, Aroma core modules, \`default.cfg\`, \`OpenPak-Wii-U-Patcher.wuhb\`, \`Inkay-openpak.{wms,wps}\` backup ownership, competing Pretendo/Inkay detection, \`inkay.json\`, cached \`redirects.json\`), transactional staging + optional official EnvironmentLoader & Aroma, and offline PC recovery.
-          - **3DS, Wii, and DS:** Early manifest profiles (preview).
+          ### Console profiles
+          - **Nintendo Switch and Wii U** — check common setup problems, install selected components and recover previous files offline.
+          - **3DS, Wii and DS** — preview profiles with file verification. Physical console testing is still pending.
+          - File preparation and migration were tested on simulated card folders. Keep a separate backup before writing to a real card.
+
+          ![Light theme](https://raw.githubusercontent.com/openpak/sd-tool/${TAG}/docs/sd-light.png)
+          ![Dark theme](https://raw.githubusercontent.com/openpak/sd-tool/${TAG}/docs/sd-dark.png)
 
           ### Downloads
           Each archive includes both the desktop app (\`openpak-sd-gui\` / \`OpenPak SD Tool.app\`) and the CLI (\`openpak-sd\`). Verify downloads against \`SHA256SUMS.txt\`.
 
-          > **Note:** Alpha builds are unsigned; macOS Gatekeeper or Windows SmartScreen may prompt before first launch. Back up your SD card before making changes.
+          > **Note:** These builds are unsigned. macOS Gatekeeper or Windows SmartScreen may prompt before first launch. Back up your SD card before making changes.
           EOF
           gh release create "${TAG}" \
             -R "${{ github.repository }}" \

@@ -6,7 +6,7 @@ Standalone cross-platform PC utility for analyzing, preparing, and recovering co
 
 | | |
 | --- | --- |
-| Consoles | Nintendo Switch and Wii U (full parity), plus 3DS, Wii, and DS manifest profiles |
+| Consoles | Nintendo Switch and Wii U, plus 3DS, Wii, and DS preview profiles |
 | Platforms | Windows (`x86_64` / `arm64`), macOS (`arm64` / `x86_64`), Linux (`x86_64` / `arm64`) |
 | Downloads | [GitHub Releases](https://github.com/openpak/sd-tool/releases) (`vX.Y.Z` tags, with `SHA256SUMS.txt`) |
 | Binaries | `openpak-sd-gui` (native desktop app) and `openpak-sd` (headless CLI) |
@@ -21,6 +21,10 @@ Standalone cross-platform PC utility for analyzing, preparing, and recovering co
 - **Prepare / Update SD (file-level, transactional):** Downloads verified OpenPak release files (and optionally official upstream open-source Atmosphère + Hekate for Switch, or EnvironmentLoader + Aroma for Wii U, directly from upstream GitHub releases) checked by exact byte length and SHA-256 against [`manifests/sd-manifest.json`](manifests/sd-manifest.json). Shows a dry-run diff before writing, rejects zip-slip/symlinks/prefix escapes, backs up overwritten files to `/openpak-sd-backups/<timestamp>/` with a `receipt.json`, stages and verifies read-back hashes, and retains an interrupted journal for offline recovery if rollback cannot complete.
 - **Offline PC Recovery:** Works 100% offline to roll back interrupted transactions, restore Switch `boot.original`/`boot.managed`, park conflicting Switch Loader KIPs or competing Wii U Inkay plugins without deleting them, enable Wii U `connect_to_network`, switch a Wii U SD card back to Nintendo offline (restoring `/wiiu/openpak/system` originals and `config.flag-was-off`), clean macOS `._*` files and archive bits, or revert a previous `openpak-sd` receipt while preserving any files edited afterwards.
 - **Redacted Support Reports:** Copies or saves a clean diagnostic report (`.txt` or `.json`) stripped of local paths, host usernames, serial numbers, game lists, and saves.
+
+## Version 1.0
+
+Download the [latest stable release](https://github.com/openpak/sd-tool/releases/latest) and follow the [player guide](https://docs.openpak.org/players/setup/sd-tool/). The desktop binaries are unsigned. File preparation and migration have been tested using simulated card folders. Physical console verification remains pending. Keep a separate copy of the original card.
 
 ## Desktop interface
 
