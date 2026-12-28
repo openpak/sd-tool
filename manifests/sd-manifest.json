@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "manifest_id": "openpak-sd-2026-12-28-r1",
-  "generated_at": "2026-12-28T08:43:15Z",
-  "expires_at": "2027-06-26T08:43:15Z",
+  "manifest_id": "openpak-sd-2026-12-28-r2",
+  "generated_at": "2026-12-28T12:36:39Z",
+  "expires_at": "2027-06-26T12:36:39Z",
   "consoles": {
     "switch": {
       "display_name": "Nintendo Switch",
@@ -49,11 +49,11 @@
       "artifacts": [
         {
           "id": "openpak-switch-boot",
-          "label": "OpenPak Switch Patcher Boot Package (v0.6.3)",
+          "label": "OpenPak Switch Patcher Boot Package (v0.7.0)",
           "kind": "zip",
           "required": true,
           "upstream": false,
-          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.6.3/OpenPak-Switch-Patcher-Boot-v0.6.3.zip",
+          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.7.0/OpenPak-Switch-Patcher-Boot-v0.7.0.zip",
           "sha256": "6f14f059ca7eddc00eb14a5293b232fb25380a374de122d33267ec28c41731af",
           "size": 1892832,
           "target": "/",
@@ -65,14 +65,14 @@
         },
         {
           "id": "openpak-switch-nsp",
-          "label": "OpenPak Switch Patcher HOME App (v0.6.3)",
+          "label": "OpenPak Switch Patcher HOME App (v0.7.0)",
           "kind": "file",
           "required": true,
           "upstream": false,
-          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.6.3/OpenPak-Switch-Patcher-v0.6.3.nsp",
-          "sha256": "c71a66fcc1b681b26ceacc23058901c7a930ceed18108711ae5412857a88a3d8",
-          "size": 5615832,
-          "target": "/switch/openpak/OpenPak-Switch-Patcher-v0.6.3.nsp",
+          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.7.0/OpenPak-Switch-Patcher-v0.7.0.nsp",
+          "sha256": "b57b640cd16a9f2622ba072153082283ba4371a5660c3a293ec6165a4bf15a9b",
+          "size": 5648600,
+          "target": "/switch/openpak/OpenPak-Switch-Patcher-v0.7.0.nsp",
           "allowed_prefixes": [
             "switch/openpak/"
           ]
