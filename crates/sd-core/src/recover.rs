@@ -57,7 +57,11 @@ pub fn list_recovery_options(root: &Path) -> Vec<RecoveryOption> {
         return options;
     }
 
-    if has_openpak_hekate_block(root) || root.join("switch/openpak/system/autoboot.original").is_file() {
+    if has_openpak_hekate_block(root)
+        || root
+            .join("switch/openpak/system/autoboot.original")
+            .is_file()
+    {
         options.push(RecoveryOption {
             action: RecoveryAction::RemoveOpenPakHekateEntry,
             title: "Remove OpenPak entry from hekate_ipl.ini".into(),
@@ -264,7 +268,8 @@ fn has_openpak_hekate_block(root: &Path) -> bool {
         return false;
     };
     let text = String::from_utf8_lossy(&bytes);
-    text.lines().any(|l| l.trim_end_matches('\r') == "# OpenPak start")
+    text.lines()
+        .any(|l| l.trim_end_matches('\r') == "# OpenPak start")
 }
 
 fn remove_openpak_hekate_entry(root: &Path) -> Result<RecoveryResult> {
@@ -275,7 +280,8 @@ fn remove_openpak_hekate_entry(root: &Path) -> Result<RecoveryResult> {
     if live.is_file() {
         let current = fs::read(&live).map_err(|e| SdError::io(live.display().to_string(), e))?;
         let ts = Utc::now().format("%Y%m%dT%H%M%SZ");
-        let backup_rel = format!("{BACKUP_ROOT_DIR}/recovery-{ts}/hekate_ipl.ini.before-openpak-remove");
+        let backup_rel =
+            format!("{BACKUP_ROOT_DIR}/recovery-{ts}/hekate_ipl.ini.before-openpak-remove");
         write_bytes_durable(&root.join(&backup_rel), &current)?;
         backup_rel_out = Some(format!("/{backup_rel}"));
 
@@ -341,7 +347,9 @@ fn remove_openpak_hekate_entry(root: &Path) -> Result<RecoveryResult> {
     }
 
     Ok(RecoveryResult {
-        summary: "Removed OpenPak's block from /bootloader/hekate_ipl.ini and restored saved Auto Boot.".into(),
+        summary:
+            "Removed OpenPak's block from /bootloader/hekate_ipl.ini and restored saved Auto Boot."
+                .into(),
         backup_path: backup_rel_out,
     })
 }

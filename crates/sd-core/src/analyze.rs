@@ -490,13 +490,11 @@ fn inspect_switch_openpak_package(root: &Path, rules: &SwitchRules) -> SdCheck {
 fn inspect_switch_boot(root: &Path) -> SdCheck {
     let full = root.join(SWITCH_BOOT);
     let openpak_ini = root.join(SWITCH_OPENPAK_INI);
-    let has_openpak_ini = fs::read(&openpak_ini)
-        .ok()
-        .is_some_and(|b| {
-            b.len() <= MAX_BOOT_SIZE
-                && !b.contains(&0)
-                && std::str::from_utf8(&b).is_ok_and(|s| s.contains("package3-openpak"))
-        });
+    let has_openpak_ini = fs::read(&openpak_ini).ok().is_some_and(|b| {
+        b.len() <= MAX_BOOT_SIZE
+            && !b.contains(&0)
+            && std::str::from_utf8(&b).is_ok_and(|s| s.contains("package3-openpak"))
+    });
 
     let mut check = SdCheck {
         id: "switch.hekate".into(),

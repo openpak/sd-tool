@@ -953,5 +953,9 @@ fn remove_openpak_hekate_block_preserves_user_entries_and_restores_autoboot() {
         fs::read(root.join("bootloader/hekate_ipl.ini")).unwrap(),
         original
     );
-    assert!(!root.join("switch/openpak/system/autoboot.original").exists());
+    assert!(
+        !root
+            .join("switch/openpak/system/autoboot.original")
+            .exists()
+    );
 }
