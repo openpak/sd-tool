@@ -79,19 +79,21 @@ fn switch_analyzer_matches_inspector_parity() {
     let root = tmp.path();
 
     assert_eq!(level_of(root, "Atmosphere"), CheckLevel::Fix);
-    assert_eq!(level_of(root, "Hekate"), CheckLevel::Fix);
+    assert_eq!(level_of(root, "Hekate"), CheckLevel::Info);
     assert_eq!(level_of(root, "Default hosts"), CheckLevel::Info);
     assert_eq!(level_of(root, "OpenPak package"), CheckLevel::Info);
 
     let state = "switch/openpak/system/";
     let boot = "bootloader/hekate_ipl.ini";
-    let original = b"[config]\nautoboot=1\n[CFW]\npkg3=/Atmosphere/Package3\n";
-    let managed = b"[config]\nautoboot=1\n[CFW]\npkg3=/Atmosphere/Package3-openpak\n";
-    let edited_menu = b"[config]\nautoboot=2\n[CFW]\npkg3=/Atmosphere/Package3-openpak\n";
+    put(
+        root,
+        "bootloader/ini/openpak.ini",
+        b"[OpenPak (emuMMC)]\npkg3=atmosphere/package3-openpak\nemummcforce=1\n",
+    );
+    assert_eq!(level_of(root, "Hekate"), CheckLevel::Ok);
 
-    put(root, boot, edited_menu);
-    put(root, &format!("{state}boot.original"), original);
-    put(root, &format!("{state}boot.managed"), managed);
+    let original = b"[config]\nautoboot=1\n[CFW]\npkg3=/Atmosphere/Package3\n";
+    put(root, boot, original);
     put(root, "atmosphere/package3", b"bad");
     put(root, "atmosphere/package3-openpak", b"foreign");
     put(
@@ -127,10 +129,15 @@ fn switch_analyzer_matches_inspector_parity() {
     );
     assert_eq!(level_of(root, "PRODINFO sign-in"), CheckLevel::Review);
 
-    // Mutated launch entry + broken hosts + competing profile + changed cert overlay + Loader KIP
-    let mut bad_boot = managed.to_vec();
-    bad_boot.extend_from_slice(b"payload=custom.bin\n");
-    put(root, boot, &bad_boot);
+    // Custom entries in hekate_ipl.ini stay OK; only corrupt/NUL hekate_ipl.ini is Fix.
+    let mut custom_boot = original.to_vec();
+    custom_boot.extend_from_slice(b"payload=custom.bin\n");
+    put(root, boot, &custom_boot);
+    assert_eq!(level_of(root, "Hekate"), CheckLevel::Ok);
+
+    let mut corrupt_boot = original.to_vec();
+    corrupt_boot.extend_from_slice(b"\0corrupt");
+    put(root, boot, &corrupt_boot);
     put(
         root,
         "exosphere.ini",
@@ -921,4 +928,30 @@ fn upstream_atmosphere_preserves_custom_hbmenu_such_as_sphaira() {
         fs::read(card_fresh.path().join("hbmenu.nro")).unwrap(),
         stock_new
     );
+}
+
+#[test]
+fn remove_openpak_hekate_block_preserves_user_entries_and_restores_autoboot() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let original = b"[config]\nautoboot=1\nautoboot_list=0\n\n[CFW]\npkg3=atmosphere/package3\n\n[Vista]\npkg3=atmosphere/package3-xenosphere\n";
+    let with_openpak = b"[config]\nautoboot=3\nautoboot_list=0\n\n[CFW]\npkg3=atmosphere/package3\n\n[Vista]\npkg3=atmosphere/package3-xenosphere\n\n# OpenPak start\n[OpenPak (emuMMC)]\npkg3=atmosphere/package3-openpak\nemummcforce=1\n# OpenPak end\n";
+
+    put(root, "bootloader/hekate_ipl.ini", with_openpak);
+    put(root, "switch/openpak/system/autoboot.original", b"1 0\n");
+
+    let opts = list_recovery_options(root);
+    assert!(
+        opts.iter()
+            .any(|o| o.action == RecoveryAction::RemoveOpenPakHekateEntry)
+    );
+    assert_eq!(level_of(root, "Hekate"), CheckLevel::Ok);
+
+    let res = run_recovery(root, &RecoveryAction::RemoveOpenPakHekateEntry).unwrap();
+    assert!(res.backup_path.is_some());
+    assert_eq!(
+        fs::read(root.join("bootloader/hekate_ipl.ini")).unwrap(),
+        original
+    );
+    assert!(!root.join("switch/openpak/system/autoboot.original").exists());
 }

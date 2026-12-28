@@ -14,6 +14,8 @@ const SWITCH_STATE_DIR: &str = "switch/openpak/system";
 const SWITCH_PACKAGE: &str = "atmosphere/package3";
 const SWITCH_OPENPAK_PACKAGE: &str = "atmosphere/package3-openpak";
 const SWITCH_BOOT: &str = "bootloader/hekate_ipl.ini";
+const SWITCH_OPENPAK_INI: &str = "bootloader/ini/openpak.ini";
+const OPENPAK_BOOT_BEGIN: &str = "# OpenPak start";
 const SWITCH_CERT_STORE: &str = "atmosphere/contents/0100000000000800/romfs/ssl_TrustedCerts.bdf";
 const SWITCH_LOADER_ID: [u8; 8] = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01];
 const MAX_BOOT_SIZE: usize = 65536;
@@ -487,38 +489,70 @@ fn inspect_switch_openpak_package(root: &Path, rules: &SwitchRules) -> SdCheck {
 
 fn inspect_switch_boot(root: &Path) -> SdCheck {
     let full = root.join(SWITCH_BOOT);
+    let openpak_ini = root.join(SWITCH_OPENPAK_INI);
+    let has_openpak_ini = fs::read(&openpak_ini)
+        .ok()
+        .is_some_and(|b| {
+            b.len() <= MAX_BOOT_SIZE
+                && !b.contains(&0)
+                && std::str::from_utf8(&b).is_ok_and(|s| s.contains("package3-openpak"))
+        });
+
     let mut check = SdCheck {
         id: "switch.hekate".into(),
-        level: CheckLevel::Fix,
+        level: CheckLevel::Info,
         label: "Hekate".into(),
         path: format!("/{SWITCH_BOOT}"),
-        detail: "Missing hekate_ipl.ini.".into(),
-        advice: "Use a standard Hekate entry with pkg3=atmosphere/package3 or fss0.".into(),
+        detail: "No Hekate Launch menu or More configs entry found yet.".into(),
+        advice: "Switch Patcher can add an OpenPak Launch entry or set up Hekate More configs automatically.".into(),
         observed_sha256: None,
     };
+
     if !full.exists() {
-        return check;
-    }
-    if let Ok(live) = fs::read(&full) {
-        check.observed_sha256 = Some(sha256_hex(&live));
-    }
-    match switch_boot_baseline(root) {
-        None => {
-            check.detail = "Cannot reconcile boot entries with the saved configuration.".into();
-            check.advice =
-                "Back up this file and compare /switch/openpak/system/boot.original (or use Recover SD)."
-                    .into();
-        }
-        Some(baseline) => {
-            if switch_boot_build(&baseline).is_none() {
-                check.detail = "No usable standard entry, invalid file or file over 64 KiB.".into();
-            } else {
-                check.level = CheckLevel::Ok;
-                check.detail = "The patcher recognizes the saved launch configuration.".into();
-                check.advice =
-                    "Keep your original backup. Boot only your intended CFW entry.".into();
+        if has_openpak_ini {
+            check.level = CheckLevel::Ok;
+            check.path = format!("/{SWITCH_OPENPAK_INI}");
+            check.detail =
+                "OpenPak More configs entry is ready (hekate_ipl.ini not required).".into();
+            check.advice = "Start OpenPak from Hekate -> More configs -> OpenPak.".into();
+            if let Ok(b) = fs::read(&openpak_ini) {
+                check.observed_sha256 = Some(sha256_hex(&b));
             }
         }
+        return check;
+    }
+
+    let Ok(live) = fs::read(&full) else {
+        check.level = CheckLevel::Fix;
+        check.detail = "hekate_ipl.ini is unreadable.".into();
+        check.advice =
+            "Back up hekate_ipl.ini or choose More configs only in Switch Patcher.".into();
+        return check;
+    };
+    check.observed_sha256 = Some(sha256_hex(&live));
+
+    if live.len() > MAX_BOOT_SIZE || live.contains(&0) {
+        check.level = CheckLevel::Fix;
+        check.detail = "hekate_ipl.ini contains NUL bytes or exceeds 64 KiB.".into();
+        check.advice =
+            "Back up hekate_ipl.ini or choose More configs only in Switch Patcher.".into();
+        return check;
+    }
+
+    let text = String::from_utf8_lossy(&live);
+    let has_block = text
+        .lines()
+        .any(|l| l.trim_end_matches('\r') == OPENPAK_BOOT_BEGIN);
+    check.level = CheckLevel::Ok;
+    if has_block {
+        check.detail = "OpenPak Launch entry is configured in hekate_ipl.ini.".into();
+        check.advice = "Your other Hekate entries stay untouched.".into();
+    } else if has_openpak_ini {
+        check.detail = "hekate_ipl.ini is untouched; OpenPak More configs entry is ready.".into();
+        check.advice = "Start OpenPak from Hekate -> More configs -> OpenPak, or add a Launch entry in Switch Patcher.".into();
+    } else {
+        check.detail = "Valid hekate_ipl.ini detected (Switch Patcher can append OpenPak without editing existing entries).".into();
+        check.advice = "Choose Launch menu or More configs in Switch Patcher.".into();
     }
     check
 }

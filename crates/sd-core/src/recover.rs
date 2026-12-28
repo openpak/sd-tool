@@ -18,6 +18,7 @@ use crate::stage::{
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum RecoveryAction {
     RollbackInterruptedJournal,
+    RemoveOpenPakHekateEntry,
     RestoreHekateOriginal,
     RestoreHekateManaged,
     ParkConflictingLoaderKip { filename: String },
@@ -54,6 +55,14 @@ pub fn list_recovery_options(root: &Path) -> Vec<RecoveryOption> {
                     .into(),
         });
         return options;
+    }
+
+    if has_openpak_hekate_block(root) || root.join("switch/openpak/system/autoboot.original").is_file() {
+        options.push(RecoveryOption {
+            action: RecoveryAction::RemoveOpenPakHekateEntry,
+            title: "Remove OpenPak entry from hekate_ipl.ini".into(),
+            description: "Back up hekate_ipl.ini, remove only OpenPak's appended block, and restore any saved Auto Boot setting without touching your other entries.".into(),
+        });
     }
 
     if root.join("switch/openpak/system/boot.original").is_file() {
@@ -194,6 +203,8 @@ pub fn run_recovery(root: &Path, action: &RecoveryAction) -> Result<RecoveryResu
             })
         }
 
+        RecoveryAction::RemoveOpenPakHekateEntry => remove_openpak_hekate_entry(root),
+
         RecoveryAction::RestoreHekateOriginal => {
             restore_hekate_snapshot(root, "switch/openpak/system/boot.original", "boot.original")
         }
@@ -246,6 +257,93 @@ pub fn run_recovery(root: &Path, action: &RecoveryAction) -> Result<RecoveryResu
 
         RecoveryAction::RevertReceipt { receipt_id } => revert_committed_receipt(root, receipt_id),
     }
+}
+
+fn has_openpak_hekate_block(root: &Path) -> bool {
+    let Ok(bytes) = fs::read(root.join("bootloader/hekate_ipl.ini")) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    text.lines().any(|l| l.trim_end_matches('\r') == "# OpenPak start")
+}
+
+fn remove_openpak_hekate_entry(root: &Path) -> Result<RecoveryResult> {
+    let live = root.join("bootloader/hekate_ipl.ini");
+    let ab_path = root.join("switch/openpak/system/autoboot.original");
+    let mut backup_rel_out = None;
+
+    if live.is_file() {
+        let current = fs::read(&live).map_err(|e| SdError::io(live.display().to_string(), e))?;
+        let ts = Utc::now().format("%Y%m%dT%H%M%SZ");
+        let backup_rel = format!("{BACKUP_ROOT_DIR}/recovery-{ts}/hekate_ipl.ini.before-openpak-remove");
+        write_bytes_durable(&root.join(&backup_rel), &current)?;
+        backup_rel_out = Some(format!("/{backup_rel}"));
+
+        let text = String::from_utf8_lossy(&current);
+        let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let mut kept: Vec<String> = Vec::new();
+        let mut in_block = false;
+        for raw in text.split_inclusive('\n') {
+            let trimmed = raw.trim_end_matches(['\r', '\n']);
+            if !in_block && trimmed == "# OpenPak start" {
+                in_block = true;
+                if kept
+                    .last()
+                    .is_some_and(|prev| prev.trim_end_matches(['\r', '\n']).is_empty())
+                {
+                    kept.pop();
+                }
+                continue;
+            }
+            if in_block {
+                if trimmed == "# OpenPak end" {
+                    in_block = false;
+                }
+                continue;
+            }
+            kept.push(raw.to_string());
+        }
+
+        let mut out = kept.concat();
+        if ab_path.is_file() {
+            if let Ok(ab_txt) = fs::read_to_string(&ab_path) {
+                let mut parts = ab_txt.split_whitespace();
+                let orig_ab: i32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                let orig_abl: i32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                let mut rebuilt = String::with_capacity(out.len() + 64);
+                let mut in_cfg = false;
+                for raw in out.split_inclusive('\n') {
+                    let trimmed = raw.trim_end_matches(['\r', '\n']);
+                    let line_eol = if raw.ends_with('\n') { eol } else { "" };
+                    if trimmed.starts_with('[') {
+                        in_cfg = trimmed.eq_ignore_ascii_case("[config]");
+                        rebuilt.push_str(raw);
+                        continue;
+                    }
+                    if in_cfg && let Some((k, _)) = trimmed.split_once('=') {
+                        let kt = k.trim();
+                        if kt.eq_ignore_ascii_case("autoboot") {
+                            rebuilt.push_str(&format!("autoboot={orig_ab}{line_eol}"));
+                            continue;
+                        }
+                        if kt.eq_ignore_ascii_case("autoboot_list") {
+                            rebuilt.push_str(&format!("autoboot_list={orig_abl}{line_eol}"));
+                            continue;
+                        }
+                    }
+                    rebuilt.push_str(raw);
+                }
+                out = rebuilt;
+            }
+            let _ = fs::remove_file(&ab_path);
+        }
+        write_bytes_durable(&live, out.as_bytes())?;
+    }
+
+    Ok(RecoveryResult {
+        summary: "Removed OpenPak's block from /bootloader/hekate_ipl.ini and restored saved Auto Boot.".into(),
+        backup_path: backup_rel_out,
+    })
 }
 
 fn restore_hekate_snapshot(root: &Path, src_rel: &str, label: &str) -> Result<RecoveryResult> {
