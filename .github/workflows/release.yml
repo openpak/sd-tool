@@ -191,6 +191,8 @@ jobs:
           Light and dark OpenPak wordmarks, rounded typography, matching desktop icons and illustrated navigation.
 
           ### Card setup and migration
+          - Automatically refreshes and verifies OpenPak's signed release catalog before preparing a card (keeping Scan and Recover 100% offline, with local verified caching and fallback).
+          - Preserves custom Homebrew Menu launchers at `/hbmenu.nro` (such as Sphaira) untouched when staging optional Switch custom firmware files.
           - Choose individual components, preview file changes and confirm the destination before applying.
           - Back up mounted files to your computer and verify them before restoring to an empty card. Hidden partitions and filesystem attributes are excluded. Keep the original card until the replacement works.
           - The CLI requires an explicit console for preparation and a trusted key and signature for custom catalogs.

@@ -26,7 +26,7 @@ Standalone cross-platform PC utility for analyzing, preparing, and recovering co
 - **Offline PC Recovery:** Works 100% offline to roll back interrupted transactions, restore Switch `boot.original`/`boot.managed`, park conflicting Switch Loader KIPs or competing Wii U Inkay plugins without deleting them, enable Wii U `connect_to_network`, switch a Wii U SD card back to Nintendo offline (restoring `/wiiu/openpak/system` originals and `config.flag-was-off`), clean macOS `._*` files and archive bits, or revert a previous `openpak-sd` receipt while preserving any files edited afterwards.
 - **Redacted Support Reports:** Copies or saves a clean diagnostic report (`.txt` or `.json`) stripped of local paths, host usernames, serial numbers, game lists, and saves.
 
-## Version 1.1
+## Version 1.2
 
 Download the [latest stable release](https://github.com/openpak/sd-tool/releases/latest) and follow the [player guide](https://docs.openpak.org/players/setup/sd-tool/). The desktop binaries are unsigned. File preparation and migration have been tested using simulated card folders. Physical console verification remains pending. Keep a separate copy of the original card.
 
