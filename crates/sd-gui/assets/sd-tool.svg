@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" fill="none">
+  <title>OpenPak SD Tool</title>
+  <rect x="3" y="3" width="102" height="102" rx="26" fill="#142938"/>
+  <rect x="3.75" y="3.75" width="100.5" height="100.5" rx="25.25" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1.5"/>
+  <!-- SD card body with chamfered top-right corner and left notch -->
+  <path fill="#53D3C4" d="M35 20H61L79 38V82A6 6 0 0 1 73 88H35A6 6 0 0 1 29 82V51L32 48V42L29 39V26A6 6 0 0 1 35 20Z"/>
+  <!-- Top contact pins -->
+  <rect x="37" y="25" width="4.5" height="11" rx="2" fill="#142938"/>
+  <rect x="44.5" y="25" width="4.5" height="11" rx="2" fill="#142938"/>
+  <rect x="52" y="25" width="4.5" height="11" rx="2" fill="#142938"/>
+  <!-- Label panel -->
+  <rect x="36" y="45" width="36" height="35" rx="6" fill="#142938"/>
+  <!-- Crisp check mark -->
+  <path d="M44.5 63.5L51.5 70.5L64.5 55.5" stroke="#FFFFFF" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
