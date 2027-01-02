@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "manifest_id": "openpak-sd-2026-12-28-r2",
-  "generated_at": "2026-12-28T12:36:39Z",
-  "expires_at": "2027-06-26T12:36:39Z",
+  "manifest_id": "openpak-sd-2027-01-02-r1",
+  "generated_at": "2027-01-02T10:56:56Z",
+  "expires_at": "2027-07-01T10:56:56Z",
   "consoles": {
     "switch": {
       "display_name": "Nintendo Switch",
@@ -25,8 +25,9 @@
             "sha256": "04fe3d5f457ec25f93921a2337c94ad7918e90ca141312be6272009c22005dae"
           }
         ],
-        "openpak_package_sha256": "5f3420207e54ec0e9f0bb9ccc522bd58bfcd76f1dc4740afe570719ab0e719f5",
+        "openpak_package_sha256": "5427a1350a12fe23ecf977c8e549295d84f3e44270fedd2e62f6fc782ec8d198",
         "outdated_openpak_packages": [
+          "5f3420207e54ec0e9f0bb9ccc522bd58bfcd76f1dc4740afe570719ab0e719f5",
           "f9e5455323614579f753512044661443ba1de6645f6f667676f80b7febf3edda",
           "66a6a4cd0dbaf3bd387f2c35fa925eff224c3f44670a8f9b2068b76249f02bb1",
           "b6b37e475c0ea50c85322aa2dfbeb59df7b7b7634fe3424fad3fa87197565016",
@@ -49,13 +50,13 @@
       "artifacts": [
         {
           "id": "openpak-switch-boot",
-          "label": "OpenPak Switch Patcher Boot Package (v0.7.0)",
+          "label": "OpenPak Switch Patcher Boot Package (v0.8.2)",
           "kind": "zip",
           "required": true,
           "upstream": false,
-          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.7.0/OpenPak-Switch-Patcher-Boot-v0.7.0.zip",
-          "sha256": "6f14f059ca7eddc00eb14a5293b232fb25380a374de122d33267ec28c41731af",
-          "size": 1892832,
+          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.8.2/OpenPak-Switch-Patcher-Boot-v0.8.2.zip",
+          "sha256": "4999e3d4cab6238e5a0b3d1f22b3d36c43e2a11fc42c9d809eecefa28d7815cf",
+          "size": 1927821,
           "target": "/",
           "allowed_prefixes": [
             "atmosphere/",
@@ -65,14 +66,14 @@
         },
         {
           "id": "openpak-switch-nsp",
-          "label": "OpenPak Switch Patcher HOME App (v0.7.0)",
+          "label": "OpenPak Switch Patcher HOME App (v0.8.2)",
           "kind": "file",
           "required": true,
           "upstream": false,
-          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.7.0/OpenPak-Switch-Patcher-v0.7.0.nsp",
-          "sha256": "b57b640cd16a9f2622ba072153082283ba4371a5660c3a293ec6165a4bf15a9b",
-          "size": 5648600,
-          "target": "/switch/openpak/OpenPak-Switch-Patcher-v0.7.0.nsp",
+          "url": "https://github.com/openpak/switch-patcher/releases/download/v0.8.2/OpenPak-Switch-Patcher-v0.8.2.nsp",
+          "sha256": "bb8c1b2681d7483d612b36aaeefe17e752829d14ba53ef26393dd06ecf83cc3f",
+          "size": 10137816,
+          "target": "/switch/openpak/OpenPak-Switch-Patcher-v0.8.2.nsp",
           "allowed_prefixes": [
             "switch/openpak/"
           ]
@@ -120,21 +121,21 @@
         "5.5.6"
       ],
       "wiiu_rules": {
-        "patcher_label": "OpenPak Wii U Patcher (v0.6.5)",
-        "patcher_wuhb_sha256": "acd7b97f526639941d639b515de81c5862025c94368c46cf7b02c4b33513b35f",
-        "module_wms_sha256": "9fd8545bbe7979dad6cf5a5b9c52c5523e8e04eb2b844387286b755c10a5db77",
-        "plugin_wps_sha256": "9e6d3f0afe459ce6a786e2cbe1e5f45bde5cefe1d77781e1bd645a09420a03cc"
+        "patcher_label": "OpenPak Wii U Patcher (v0.6.6)",
+        "patcher_wuhb_sha256": "6d29ea1e531c86d1cd140dd52ad0d6052fb5e53b50d39307468b6f570b358ba2",
+        "module_wms_sha256": "0863a69437ca77a4d2df2bffded259492189933b359ea105c00da593bc6603f1",
+        "plugin_wps_sha256": "2a1dbe7d1828f9ec7c50b6459bf01a614751cf9b3c2e0db8b0c5b7c90af7e25a"
       },
       "artifacts": [
         {
           "id": "openpak-wiiu-patcher",
-          "label": "OpenPak Wii U Patcher (v0.6.5)",
+          "label": "OpenPak Wii U Patcher (v0.6.6)",
           "kind": "file",
           "required": true,
           "upstream": false,
-          "url": "https://github.com/openpak/wiiu-patcher/releases/download/v0.6.5/OpenPak-Wii-U-Patcher.wuhb",
-          "sha256": "acd7b97f526639941d639b515de81c5862025c94368c46cf7b02c4b33513b35f",
-          "size": 2842720,
+          "url": "https://github.com/openpak/wiiu-patcher/releases/download/v0.6.6/OpenPak-Wii-U-Patcher.wuhb",
+          "sha256": "6d29ea1e531c86d1cd140dd52ad0d6052fb5e53b50d39307468b6f570b358ba2",
+          "size": 2842672,
           "target": "/wiiu/apps/OpenPak-Wii-U-Patcher.wuhb",
           "allowed_prefixes": [
             "wiiu/apps/"
@@ -181,12 +182,12 @@
       "artifacts": [
         {
           "id": "openpak-3ds-cia",
-          "label": "OpenPak 3DS Patcher CIA (v2.2.3)",
+          "label": "OpenPak 3DS Patcher CIA (v2.2.4)",
           "kind": "file",
           "required": true,
           "upstream": false,
-          "url": "https://github.com/openpak/3ds-patcher/releases/download/v2.2.3/nimbus.cia",
-          "sha256": "816c63efd97689bb633b6aed3466c6ac8d857267b7ca0224a56dcff653bc07e8",
+          "url": "https://github.com/openpak/3ds-patcher/releases/download/v2.2.4/nimbus.cia",
+          "sha256": "e85a20460106be2246ec898e88eab7a61e6661134490046ecc239ec83f3c2e6d",
           "size": 1426368,
           "target": "/cias/OpenPak-3DS-Patcher.cia",
           "allowed_prefixes": [
@@ -195,12 +196,12 @@
         },
         {
           "id": "openpak-3ds-3dsx",
-          "label": "OpenPak 3DS Patcher Homebrew Launcher (v2.2.3)",
+          "label": "OpenPak 3DS Patcher Homebrew Launcher (v2.2.4)",
           "kind": "file",
           "required": false,
           "upstream": false,
-          "url": "https://github.com/openpak/3ds-patcher/releases/download/v2.2.3/nimbus.3dsx",
-          "sha256": "d895a844136a019a7b3727139c748a78b2c3d3bcf7d4ddd85efe40c620a1375f",
+          "url": "https://github.com/openpak/3ds-patcher/releases/download/v2.2.4/nimbus.3dsx",
+          "sha256": "a8d8c7ef4a998ac036acae0476542430f7b02ce4ca1663cf1412027d37812765",
           "size": 1554052,
           "target": "/3ds/OpenPak-3DS-Patcher.3dsx",
           "allowed_prefixes": [
@@ -213,11 +214,11 @@
       "display_name": "Wii",
       "installed_sha256": {
         "/apps/openpak-wfc-launcher/boot.dol": "516861f6ae803a64f172a7cfeefabd79b1273eeede40873d65a97b538211e036",
-        "/apps/openpak-wfc-launcher/icon.png": "f5b93e87ada92e85b5128650a2d0556edb298480b99e642031c59c360df6a115",
+        "/apps/openpak-wfc-launcher/icon.png": "6d10276338b68af76c3f58ea969df1e07234d23f5019bd4bf870f06f4d83b69c",
         "/apps/openpak-wfc-launcher/meta.xml": "c8f208ab64b3bcfab0326d2cb3ca63f27db0e032d4ce35fbb591b09b995db90a",
-        "/apps/openpak-wii-patcher/boot.dol": "a623e9e1fdbf435d3826d1873fd0ba3c815b34d988abc249bd292e13393dfde9",
-        "/apps/openpak-wii-patcher/icon.png": "deae491180df7f7e8c31f19b38c6460bcd98d0e6287f066872e6bb57ffab44c4",
-        "/apps/openpak-wii-patcher/meta.xml": "df63d3a8082976a0551a0565f416ec28fdc1a1b01ae134e7b53eb3585cfaff6a"
+        "/apps/openpak-wii-patcher/boot.dol": "ff3acccae170ea2bcdfbeff6a89c08eed6be4463cba89b114ad2455e92b11106",
+        "/apps/openpak-wii-patcher/icon.png": "d9edb1070e9fe4894fb66e30b2c9056c7cf22ad509dfb35922d574416df8f82e",
+        "/apps/openpak-wii-patcher/meta.xml": "947db893e27a7bfb5a032cafa798fbca729469986e294728048500e70ed9cf85"
       },
       "required_filesystems": [
         "fat32"
@@ -228,13 +229,13 @@
       "artifacts": [
         {
           "id": "openpak-wii-patcher",
-          "label": "OpenPak Wii Patcher (v0.2.1)",
+          "label": "OpenPak Wii Patcher (v0.2.2)",
           "kind": "zip",
           "required": true,
           "upstream": false,
-          "url": "https://github.com/openpak/wii-patcher/releases/download/v0.2.1/OpenPak-Wii-Patcher.zip",
-          "sha256": "de224fda84232858b50cd79bc057a3241bcc56aa1f655c6fee61d9c47d7a478d",
-          "size": 472691,
+          "url": "https://github.com/openpak/wii-patcher/releases/download/v0.2.2/OpenPak-Wii-Patcher.zip",
+          "sha256": "3bf70a76372524b29c4fc6eea65f753c010545c0fd3fe3c19a0ab63c7e9dba64",
+          "size": 477083,
           "target": "/",
           "allowed_prefixes": [
             "apps/"
@@ -253,12 +254,12 @@
       "artifacts": [
         {
           "id": "openpak-ds-patcher",
-          "label": "OpenPak DS Patcher (v2.0.0)",
+          "label": "OpenPak DS Patcher (v2.0.1)",
           "kind": "file",
           "required": true,
           "upstream": false,
-          "url": "https://github.com/openpak/ds-patcher/releases/download/v2.0.0/OpenPak-DS-Patcher.nds",
-          "sha256": "022a605f7e154c2a723a15e7451be2aa35454477ab7353b65e5f8602afddb58d",
+          "url": "https://github.com/openpak/ds-patcher/releases/download/v2.0.1/OpenPak-DS-Patcher.nds",
+          "sha256": "1a119e685431f1e3aaac4d85adf0e07af5c789793736515bf7d6d4c707a91390",
           "size": 291840,
           "target": "/OpenPak-DS-Patcher.nds",
           "allowed_prefixes": [
